@@ -15,9 +15,12 @@
 #include <algorithm>
 #include <cmath>
 
-class ADSR
+namespace spandan
 {
-public:
+
+  class ADSR
+  {
+  public:
     ADSR() noexcept;
     ~ADSR() noexcept = default;
 
@@ -45,14 +48,14 @@ public:
     int getState() const noexcept { return state; }
     bool isActive() const noexcept { return state != env_idle; }
 
-private:
+  private:
     enum envState
     {
-        env_idle = 0,
-        env_attack,
-        env_decay,
-        env_sustain,
-        env_release
+      env_idle = 0,
+      env_attack,
+      env_decay,
+      env_sustain,
+      env_release
     };
 
     void updateBaseMultipliers() noexcept;
@@ -84,4 +87,5 @@ private:
     float attackBase{0.0f};
     float decayBase{0.0f};
     float releaseBase{0.0f};
-};
+  };
+}

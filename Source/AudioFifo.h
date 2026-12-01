@@ -14,56 +14,61 @@
 #include <array>
 #include <cstdint>
 
-struct ScopeFrame
+namespace spandan
 {
-  float osc1{0.0f};
-  float osc2{0.0f};
-  float master{0.0f};
-};
 
-template <typename T, size_t Capacity = 1024>
-class AudioFifo
-{
-public:
-  AudioFifo() noexcept = default;
-  ~AudioFifo() noexcept = default;
-
-  bool push(T sample) noexcept
+  struct ScopeFrame
   {
-    const auto currentWrite = writeIdx.load(std::memory_order_relaxed);
-    const auto currentRead = readIdx.load(std::memory_order_acquire);
+    float osc1{0.0f};
+    float osc2{0.0f};
+    float master{0.0f};
+  };
 
-    if (((currentWrite + 1) % Capacity) == currentRead)
-      return false;
-
-    buffer[currentWrite] = sample;
-    writeIdx.store((currentWrite + 1) % Capacity, std::memory_order_release);
-
-    return true;
-  }
-
-  bool pop(T &sample) noexcept
+  template <typename T, size_t Capacity = 1024>
+  class AudioFifo
   {
-    const auto currentRead = readIdx.load(std::memory_order_relaxed);
-    const auto currentWrite = writeIdx.load(std::memory_order_acquire);
+  public:
+    AudioFifo() noexcept = default;
+    ~AudioFifo() noexcept = default;
 
-    if (currentRead == currentWrite)
-      return false;
+    bool push(T sample) noexcept
+    {
+      const auto currentWrite = writeIdx.load(std::memory_order_relaxed);
+      const auto currentRead = readIdx.load(std::memory_order_acquire);
 
-    sample = buffer[currentRead];
-    readIdx.store((currentRead + 1) % Capacity, std::memory_order_release);
+      if (((currentWrite + 1) % Capacity) == currentRead)
+        return false;
 
-    return true;
-  }
+      buffer[currentWrite] = sample;
+      writeIdx.store((currentWrite + 1) % Capacity, std::memory_order_release);
 
-  void reset() noexcept
-  {
-    writeIdx.store(0, std::memory_order_relaxed);
-    readIdx.store(0, std::memory_order_relaxed);
-  }
+      return true;
+    }
 
-private:
-  std::array<T, Capacity> buffer{};
-  std::atomic<size_t> writeIdx{0};
-  std::atomic<size_t> readIdx{0};
-};
+    bool pop(T &sample) noexcept
+    {
+      const auto currentRead = readIdx.load(std::memory_order_relaxed);
+      const auto currentWrite = writeIdx.load(std::memory_order_acquire);
+
+      if (currentRead == currentWrite)
+        return false;
+
+      sample = buffer[currentRead];
+      readIdx.store((currentRead + 1) % Capacity, std::memory_order_release);
+
+      return true;
+    }
+
+    void reset() noexcept
+    {
+      writeIdx.store(0, std::memory_order_relaxed);
+      readIdx.store(0, std::memory_order_relaxed);
+    }
+
+  private:
+    std::array<T, Capacity> buffer{};
+    std::atomic<size_t> writeIdx{0};
+    std::atomic<size_t> readIdx{0};
+  };
+
+}
