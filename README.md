@@ -12,7 +12,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/spandan-ui.png" alt="SPANDAN UI" width="850">
+  <img src="<img width="922" height="668" alt="SPANDAN_V_1" src="https://github.com/user-attachments/assets/ea8a0358-0e92-4649-8d2d-c92dd8059074" />" alt="SPANDAN UI" width="850">
 </p>
 
 ## 📌 Executive Overview
