@@ -28,6 +28,7 @@ juce_generate_juce_header(Spandan)
 # 3. Source Files
 target_sources(Spandan
     PRIVATE
+        Source/ModularCore.h
         Source/PluginProcessor.cpp
         Source/PluginProcessor.h
         Source/PluginEditor.cpp
