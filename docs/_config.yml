@@ -1,6 +1,0 @@
-title: "SPANDAN (स्पंदन)"
-description: "An Advanced Real-Time Polyphonic Synthesizer & C++ DSP Engine"
-markdown: kramdown
-
-kramdown:
-  math_engine: mathjax
