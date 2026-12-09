@@ -107,7 +107,7 @@ namespace spandan
 
 	float ADSR::processSample(const float input, const float *modulationOffsets) noexcept
 	{
-		juce::ignoreUnused(input);
+		(void)input;
 
 		if (currentState == State::Idle)
 		{

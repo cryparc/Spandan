@@ -11,7 +11,6 @@
 
 #pragma once
 
-#include <JuceHeader.h>
 #include <algorithm>
 #include <cmath>
 #include "ModularCore.h"
