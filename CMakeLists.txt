@@ -72,7 +72,7 @@ if(SPANDAN_BUILD_PLUGIN)
     )
 endif()
 
-# 6. Unit Tests (Always enabled, zero JUCE dependency)
+# 6. Unit Tests
 enable_testing()
 add_executable(SpandanTests
     tests/dsp_unit_tests.cpp
