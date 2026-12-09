@@ -6,15 +6,13 @@
 <div align="center">
 
 ![C++20](https://img.shields.io/badge/C%2B%2B-20-blue?logo=c%2B%2B)
-[![JUCE 9](https://shields.io)](https://juce.com)
-![CMake](https://shields.io)
 ![License GPLv3](https://img.shields.io/badge/License-GPLv3-blue)
 ![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-yellow)
 
 </div>
 
 <p align="center">
-  <img src="docs/spandan-ui.png" alt="SPANDAN UI" width="850"
+  <img src="docs/Images/spandan-ui.png" alt="SPANDAN UI" width="850">
 </p>
 
 ## 📌 Executive Overview
