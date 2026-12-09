@@ -1,0 +1,24 @@
+name: SPANDAN DSP Tests
+
+on:
+  push:
+    branches: [ main, "feat/**" ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  run-dsp-tests:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure CMake
+        run: cmake -B build
+
+      - name: Build SpandanTests
+        run: cmake --build build --target SpandanTests --config Release
+
+      - name: Run CTest
+        run: ctest --test-dir build -C Release --output-on-failure
