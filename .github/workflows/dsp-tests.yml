@@ -13,11 +13,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          submodules: recursive
 
       - name: Configure CMake
-        run: cmake -B build
+        run: cmake -B build -DSPANDAN_BUILD_PLUGIN=OFF
 
       - name: Build SpandanTests
         run: cmake --build build --target SpandanTests --config Release
