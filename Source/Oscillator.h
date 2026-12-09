@@ -13,48 +13,79 @@
 
 #include <JuceHeader.h>
 #include <cmath>
+#include <cstdint>
+#include <numbers>
+#include <algorithm>
+#include "ModularCore.h"
 
 namespace spandan
 {
+  /**
+   *
+   * @brief Numerically Controlled Oscillator(NCO) conforming to spandan::DspModule.
+   *
+   * Supports Sine, Saw, Square / Pulse(with PWM), Triangle, and Deterministic Uniform Noise.
+   * Features decoupled Phase Modulation(PM) to preserve base accumulator frequency stability.
+   *
+   */
 
-  class Oscillator
+  class Oscillator : public DspModule
   {
   public:
-    enum class Waveform
+    enum class WaveformType : uint8_t
     {
       Sine = 0,
       Saw,
       Square,
       Triangle,
-      Pulse,
       Noise
     };
 
     Oscillator() = default;
     ~Oscillator() = default;
 
-    void prepareToPlay(double sampleRate) noexcept;
-    void setFrequency(float frequencyInHz) noexcept;
-    void setWaveform(Waveform newWaveform) noexcept;
-    void setPulseWidth(float newPulseWidth) noexcept;
-    float processSample(float phaseModulation = 0.0f) noexcept;
-    void resetPhase() noexcept;
+    void prepare(double sampleRate) noexcept override;
+    void reset() noexcept override;
+
+    /**
+     *
+     * @brief Evaluates one sample from the oscillator
+     * @param phaseModulation Instantaneous phase modulation input (EXAMPLE- from an Audio rate modulaator or FM)
+     * @param moudlationOffset Array of of smoothed modulation offsets indexed by spandan::ParameterID
+     * @return Bipolar audio sample in the range [-1.0, 1.0]
+     *
+     */
+
+    float processSample(float phaseModulation, const float *modulationOffsets) noexcept override;
+
+    void setBaseFrequency(float freqHz) noexcept;
+    void setWaveform(WaveformType type) noexcept;
+    void setPulseWidth(float width) noexcept;
+
+    [[nodiscard]] float getBaseFrequency() const noexcept { return baseFrequency; }
+    [[nodiscard]] WaveformType getWaveform() const noexcept { return waveform; }
+    [[nodiscard]] float getPhase() const noexcept { return currentPhase; }
 
   private:
     double currentSampleRate{44100.0};
-    double targetFrequency{440.0};
-
-    double currentPhase{0.0};
-    double phaseIncrement{0.0};
-
+    float baseFrequency{440.0f};
+    float currentPhase{0.0f};
     float pulseWidth{0.5f};
+    WaveformType waveform{WaveformType::Saw};
 
-    Waveform currentWaveform{Waveform::Sine};
+    uint32_t lcgstate{0x12345678}; // Linear Congruential Generator state for noise generation
 
-    juce::Random random;
+    [[nodiscard]] static float wrapPhase(float phase) noexcept
+    {
+      phase -= std::floor(phase);
+      return (phase >= 1.0f) ? 0.0f : phase;
+    }
 
-    void updatePhaseIncrement() noexcept;
-
-    juce::Random randomEngine;
+    [[nodiscard]] float generateNoiseSample() noexcept
+    {
+      // 32 bit LINEAR CONGRUENTIAL generator (Numerical Recipes)
+      lcgstate = (lcgstate * 1664525u + 1013904223u);
+      return static_cast<float>(lcgstate) * (2.0f / 4294967295.0f) - 1.0f; // Scale to [-1.0, 1.0]
+    }
   };
 }

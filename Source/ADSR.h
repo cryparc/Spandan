@@ -14,78 +14,84 @@
 #include <JuceHeader.h>
 #include <algorithm>
 #include <cmath>
+#include "ModularCore.h"
 
 namespace spandan
 {
+  /**
+   *
+   * @brief Analog-Modeled RC ADSR Envelope Generator
+   * Conforms to spandan::DspModule.
+   *
+   */
 
-  class ADSR
+  class ADSR : public DspModule
   {
   public:
-    ADSR() noexcept;
+    ADSR() noexcept = default;
     ~ADSR() noexcept = default;
 
-    void setSampleRate(double newSampleRate) noexcept;
-    void reset() noexcept;
-
-    float process() noexcept;
-
-    void gate(bool on) noexcept;
-    void gate(int on) noexcept { gate(on != 0); }
-
-    void setAttackTime(float timeInSeconds) noexcept;
-    void setDecayTime(float timeInSeconds) noexcept;
-    void setSustainLevel(float level) noexcept;
-    void setReleaseTime(float timeInSeconds) noexcept;
-
-    void setAttackRate(float rateInSamples) noexcept;
-    void setDecayRate(float rateInSamples) noexcept;
-    void setReleaseRate(float rateInSamples) noexcept;
-
-    void setTargetRatioA(float targetRatio) noexcept;
-    void setTargetRatioDR(float targetRatio) noexcept;
-
-    float getOutput() const noexcept { return output; }
-    int getState() const noexcept { return state; }
-    bool isActive() const noexcept { return state != env_idle; }
-
-  private:
-    enum envState
+    enum class State : uint8_t
     {
-      env_idle = 0,
-      env_attack,
-      env_decay,
-      env_sustain,
-      env_release
+      Idle = 0,
+      Attack,
+      Decay,
+      Sustain,
+      Release
     };
 
-    void updateBaseMultipliers() noexcept;
-    float calcCoef(float rate, float targetRatio) const noexcept;
+    struct Parameters
+    {
+      float attackTimeSeconds{0.01f};
+      float decayTimeSeconds{0.10f};
+      float sustainLevel{0.80f};
+      float releaseTimeSeconds{0.20f};
+    };
 
-    int state{env_idle};
-    float output{0.0f};
+    void prepare(double sampleRate) noexcept override;
+    void reset() noexcept override;
 
-    double sampleRate{44100.0};
+    void setParameters(const Parameters &params) noexcept;
 
-    // Stored in seconds
-    float attackTimeInSeconds{0.01f};
-    float decayTimeInSeconds{0.1f};
-    float releaseTimeInSeconds{0.2f};
+    void noteOn() noexcept;
+    void noteOff() noexcept;
+    void setSampleRate(double sampleRate) noexcept { prepare(sampleRate); }
+    void setAttackTime(float attackSeconds) noexcept;
+    void setDecayTime(float decaySeconds) noexcept;
+    void setSustainLevel(float sustain) noexcept;
+    void setReleaseTime(float releaseSeconds) noexcept;
+    void gate(bool isPressed) noexcept { isPressed ? noteOn() : noteOff(); }
+    [[nodiscard]] float process() noexcept { return processSample(0.0f, nullptr); }
 
-    // Stored in samples (calculated based on sample rate)
-    float attackRate{0.0f};
-    float decayRate{0.0f};
-    float releaseRate{0.0f};
+    [[nodiscard]] bool isActive() const noexcept { return currentState != State::Idle; }
+    [[nodiscard]] State getState() const noexcept { return currentState; }
+    [[nodiscard]] float getOutput() const noexcept { return outputLevel; }
 
+    /**
+     * @brief Evaluates one sample of the envelope.
+     * @param input Ignored for envelope generation (or can act as gate input).
+     * @param modulationOffsets Array of smoothed modulation offsets.
+     * @return Normalized unipolar envelope level in [0.0, 1.0].
+     */
+
+    float processSample(float input, const float *modulationOffsets) noexcept override;
+
+  private:
+    void calculateCoefficients() noexcept;
+    double currentSampleRate{44100.0};
+
+    Parameters params;
+    State currentState{State::Idle};
+
+    float outputLevel{0.0f}; // Recursive IIR RC filter coefficients
     float attackCoef{0.0f};
-    float decayCoef{0.0f};
-    float releaseCoef{0.0f};
-
-    float sustainLevel{1.0f};
-    float targetRatioA{0.3f};
-    float targetRatioDR{0.0001f};
-
     float attackBase{0.0f};
+    float decayCoef{0.0f};
     float decayBase{0.0f};
+    float releaseCoef{0.0f};
     float releaseBase{0.0f};
+
+    static constexpr float targetRatioA{0.3f};     // 30% target overshoot for attack
+    static constexpr float targetRatioDR{0.0001f}; // Asymptotic target for decay/release
   };
 }
