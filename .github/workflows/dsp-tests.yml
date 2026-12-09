@@ -3,8 +3,18 @@ name: SPANDAN DSP Tests
 on:
   push:
     branches: [ main, "feat/**" ]
+    paths:
+      - 'Source/**'
+      - 'tests/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/dsp-tests.yml'
   pull_request:
     branches: [ main ]
+    paths:
+      - 'Source/**'
+      - 'tests/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/dsp-tests.yml'
 
 jobs:
   run-dsp-tests:
@@ -15,7 +25,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Configure CMake
-        run: cmake -B build
+        run: cmake -B build -DSPANDAN_BUILD_PLUGIN=OFF
 
       - name: Build SpandanTests
         run: cmake --build build --target SpandanTests --config Release
