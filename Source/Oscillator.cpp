@@ -14,95 +14,106 @@
 namespace spandan
 {
 
-    void Oscillator::prepareToPlay(double sampleRate) noexcept
+    void Oscillator::prepare(double sampleRate) noexcept
     {
-        currentSampleRate = sampleRate;
-        resetPhase();
-        updatePhaseIncrement();
-
-        randomEngine.setSeed(12345);
+        currentSampleRate = (sampleRate > 1000.0) ? sampleRate : 44100.0;
+        reset();
     }
 
-    void Oscillator::setFrequency(float frequencyInHz) noexcept
+    void Oscillator::reset() noexcept
     {
-        if (targetFrequency != frequencyInHz)
+        currentPhase = 0.0f;
+        lcgstate = 0x12345678;
+    }
+
+    void Oscillator::setBaseFrequency(float freqHz) noexcept
+    {
+        baseFrequency = std::clamp(freqHz, 0.001f, 20000.0f);
+    }
+
+    void Oscillator::setWaveform(WaveformType type) noexcept
+    {
+        waveform = type;
+    }
+
+    void Oscillator::setPulseWidth(float width) noexcept
+    {
+        pulseWidth = std::clamp(width, 0.01f, 0.99f);
+    }
+
+    float Oscillator::processSample(float phaseModulation, const float *modulationOffsets) noexcept
+    {
+        float totalPitchOffsetSemitones = 0.0f;
+        float totalFineTuneCents = 0.0f;
+        float effectivePulseWidth = pulseWidth;
+        WaveformType activeWaveform = waveform;
+
+        if (modulationOffsets != nullptr)
         {
-            targetFrequency = frequencyInHz;
-            updatePhaseIncrement();
+            totalPitchOffsetSemitones += modulationOffsets[static_cast<size_t>(ParameterID::Pitch)];
+            totalFineTuneCents += modulationOffsets[static_cast<size_t>(ParameterID::FineTune)];
+
+            effectivePulseWidth += modulationOffsets[static_cast<size_t>(ParameterID::PulseWidth)];
+            effectivePulseWidth = std::clamp(effectivePulseWidth, 0.01f, 0.99f);
+
+            const float waveOffset = modulationOffsets[static_cast<size_t>(ParameterID::Waveform)];
+
+            if (std::abs(waveOffset) >= 0.5f)
+            {
+                const auto targetType = static_cast<int>(waveform) + static_cast<int>(std::round(waveOffset));
+                activeWaveform = static_cast<WaveformType>(std::clamp(targetType, 0, 4));
+            }
         }
-    }
 
-    void Oscillator::setWaveform(Waveform newWaveform) noexcept
-    {
-        currentWaveform = newWaveform;
-    }
+        const float totalCents = totalFineTuneCents + (totalPitchOffsetSemitones * 100.0f);
+        const float detunedFreq = baseFrequency * std::exp2(totalCents * (1.0f / 1200.0f));
+        const float clampedFreq = std::clamp(detunedFreq, 0.0f, static_cast<float>(currentSampleRate * 0.5f));
 
-    void Oscillator::setPulseWidth(float newPulseWidth) noexcept
-    {
-        pulseWidth = std::clamp(newPulseWidth, 0.01f, 0.99f);
-    }
+        const float phaseIncrement = clampedFreq / static_cast<float>(currentSampleRate);
 
-    void Oscillator::resetPhase() noexcept
-    {
-        currentPhase = 0.0;
-    }
+        const float readPhase = wrapPhase(currentPhase + phaseModulation);
 
-    void Oscillator::updatePhaseIncrement() noexcept
-    {
-        if (currentSampleRate <= 0.0)
-            phaseIncrement = 0.0;
-        else
-            phaseIncrement = targetFrequency / currentSampleRate;
-    }
+        float outputSample = 0.0f;
 
-    float Oscillator::processSample(float phaseModulation) noexcept
-    {
-        double readPhase = currentPhase + static_cast<double>(phaseModulation);
-        if (readPhase >= 1.0 || readPhase < 0.0)
+        switch (activeWaveform)
         {
-            readPhase = std::fmod(readPhase, 1.0);
-            if (readPhase < 0.0)
-                readPhase += 1.0;
-        }
-
-        double raw = 0.0;
-
-        switch (currentWaveform)
+        case WaveformType::Sine:
         {
-        case Waveform::Sine:
-            raw = std::sin(juce::MathConstants<double>::twoPi * readPhase);
-            break;
-
-        case Waveform::Saw:
-            raw = (2.0 * readPhase) - 1.0;
-            break;
-
-        case Waveform::Square:
-            raw = (readPhase < 0.5) ? 1.0 : -1.0;
-            break;
-
-        case Waveform::Triangle:
-            raw = 2.0 * std::abs(2.0 * readPhase - 1.0) - 1.0;
-            break;
-
-        case Waveform::Pulse:
-            raw = (readPhase < pulseWidth) ? 1.0f : -1.0f;
-            break;
-
-        case Waveform::Noise:
-            raw = randomEngine.nextFloat() * 2.0f - 1.0f;
+            outputSample = std::sin(readPhase * (2.0f * 3.14159265358979323846f));
             break;
         }
 
-        currentPhase += phaseIncrement;
-
-        if (currentPhase >= 1.0 || currentPhase < 0.0)
+        case WaveformType::Saw:
         {
-            currentPhase = std::fmod(currentPhase, 1.0);
-            if (currentPhase < 0.0)
-                currentPhase += 1.0;
+            outputSample = (2.0f * readPhase) - 1.0f;
+            break;
         }
 
-        return static_cast<float>(raw);
+        case WaveformType::Square:
+        {
+            outputSample = (readPhase < effectivePulseWidth) ? 1.0f : -1.0f;
+            break;
+        }
+
+        case WaveformType::Triangle:
+        {
+            outputSample = (2.0f * std::abs((2.0f * readPhase) - 1.0f)) - 1.0f;
+            break;
+        }
+
+        case WaveformType::Noise:
+        {
+            outputSample = generateNoiseSample();
+            break;
+        }
+
+        default:
+            outputSample = 0.0f;
+            break;
+        }
+
+        currentPhase = wrapPhase(currentPhase + phaseIncrement);
+
+        return outputSample;
     }
 }

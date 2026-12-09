@@ -67,3 +67,14 @@ target_compile_definitions(Spandan
         JUCE_USE_CURL=0
         JUCE_VST3_CAN_REPLACE_VST2=0
 )
+
+#6. Unit Tests
+enable_testing()
+add_executable(SpandanTests
+    tests/dsp_unit_tests.cpp
+    Source/Oscillator.cpp
+    Source/ADSR.cpp
+)
+target_include_directories(SpandanTests PRIVATE Source)
+target_compile_features(SpandanTests PRIVATE cxx_std_20)
+add_test(NAME SpandanDspTests COMMAND SpandanTests)

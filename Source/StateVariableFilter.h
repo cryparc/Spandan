@@ -12,85 +12,146 @@
 #pragma once
 #include <cmath>
 #include <algorithm>
+#include "ModularCore.h"
 
 namespace spandan
 {
 
-  class StateVariableFilter
+  /**
+   *
+   * @brief Zero-Delay Feedback (ZDF) Topology-Preserving Transform (TPT) State Variable Filter implementation.
+   * Conforms to spandan::DspModule.
+   *
+   */
+
+  class StateVariableFilter : public DspModule
   {
   public:
-    enum class FilterType
+    enum class FilterMode : uint8_t
     {
       LowPass = 0,
       HighPass,
-      BandPass
+      BandPass,
+      Notch
     };
 
     StateVariableFilter() noexcept = default;
+    ~StateVariableFilter() noexcept = default;
 
-    void prepareToPlay(double sampleRate) noexcept
+    void prepare(double sampleRate) noexcept override
     {
-      currentSampleRate = sampleRate;
+      currentSampleRate = (sampleRate > 1000.0) ? sampleRate : 44100.0;
       reset();
     }
 
-    void reset() noexcept
+    void reset() noexcept override
     {
       s1 = 0.0f;
       s2 = 0.0f;
     }
 
-    void setParameters(FilterType newType, float cutoffHz, float Q) noexcept
+    void setCutoff(float cutoffHz) noexcept
     {
-      type = newType;
-
-      const float clampedCutoff = std::clamp(cutoffHz, 20.0f, static_cast<float>(currentSampleRate) * 0.49f);
-      const float clampedQ = std::max(0.707f, Q);
-
-      // Calculate filter coefficients
-      const float wd = 3.14159265358979323846f * clampedCutoff;
-      const float g = std::tan(wd / static_cast<float>(currentSampleRate));
-
-      const float R = 1.0f / (2.0f * clampedQ);
-
-      alpha0 = 1.0f / (1.0f + 2.0f * R * g + g * g);
-      alpha = g;
-      rho = 2.0f * R + g;
+      baseCutoff = cutoffHz;
     }
 
-    float processSample(float input) noexcept
+    void setMode(FilterMode mode) noexcept
     {
-      const float hp = alpha0 * (input - rho * s1 - s2);
-      const float v1 = alpha * hp;
-      const float bp = v1 + s1;
-      const float v2 = alpha * bp;
-      const float lp = v2 + s2;
+      filterMode = mode;
+    }
 
-      s1 = v1 + bp;
-      s2 = v2 + lp;
+    void setResonance(float resonance) noexcept
+    {
+      resonanceQ = std::clamp(resonance, 0.1f, 20.0f);
+    }
 
-      switch (type)
+    [[nodiscard]] float getCutoff() const noexcept { return baseCutoff; }
+    [[nodiscard]] FilterMode getMode() const noexcept { return filterMode; }
+    [[nodiscard]] float getResonance() const noexcept { return resonanceQ; }
+
+    float processSample(float input, const float *modulationOffsets) noexcept override
+    {
+      float effectiveCutoff = baseCutoff;
+      float effectiveResonance = resonanceQ;
+      FilterMode activeMode = filterMode;
+
+      if (modulationOffsets != nullptr)
       {
-      case FilterType::LowPass:
+        const float cutoffModSemitones = modulationOffsets[static_cast<size_t>(ParameterID::Cutoff)];
+
+        if (std::abs(cutoffModSemitones) > 0.0001f)
+        {
+          effectiveCutoff *= std::exp2(cutoffModSemitones * (1.0f / 12.0f));
+        }
+
+        effectiveResonance += modulationOffsets[static_cast<size_t>(ParameterID::Resonance)];
+
+        const float modeOffset = modulationOffsets[static_cast<size_t>(ParameterID::FilterType)];
+
+        if (std::abs(modeOffset) >= 0.5f)
+        {
+          const auto target = static_cast<int>(filterMode) + static_cast<int>(std::round(modeOffset));
+          activeMode = static_cast<FilterMode>(std::clamp(target, 0, 3));
+        }
+      }
+
+      // This clamp provides a safety against Nyquist frequency explosions and ensures stability of the filter.
+      const float maxCutoff = static_cast<float>(currentSampleRate * 0.49);
+      effectiveCutoff = std::clamp(effectiveCutoff, 20.0f, maxCutoff);
+      effectiveResonance = std::clamp(effectiveResonance, 0.1f, 20.0f);
+
+      // This is Topology-Preserving Transform (TPT) implementation of the State Variable Filter.
+      // g=tan(pi*fc/fs)
+      constexpr float pi = 3.14159265358979323846f;
+      const float g = std::tan(pi * effectiveCutoff / static_cast<float>(currentSampleRate));
+      const float k = 1.0f / effectiveResonance;
+      const float a0 = 1.0f / (1.0f + g * (g + k));
+
+      // Difference equations for the state variable filter
+      const float hp = a0 * (input - (g + k) * s1 - s2);
+      const float bp = g * hp + s1;
+
+      s1 = g * hp + bp;
+
+      const float lp = g * bp + s2;
+
+      s2 = g * bp + lp;
+
+      // Trapping Denormals | NaNs
+      if (std::isnan(s1) || std::isinf(s1))
+        s1 = 0.0f;
+      if (std::isnan(s2) || std::isinf(s2))
+        s2 = 0.0f;
+
+      switch (activeMode)
+      {
+      case FilterMode::LowPass:
         return lp;
-      case FilterType::HighPass:
+
+      case FilterMode::HighPass:
         return hp;
-      case FilterType::BandPass:
+
+      case FilterMode::BandPass:
         return bp;
+
+      case FilterMode::Notch:
+        return hp + lp;
+
       default:
         return lp;
       }
     }
 
   private:
-    FilterType type{FilterType::LowPass};
     double currentSampleRate{44100.0};
+    float baseCutoff{1000.0f};
+
+    // Buterworth Filter default Q = 3dB Point
+    float resonanceQ{0.707f};
+
+    FilterMode filterMode{FilterMode::LowPass};
 
     float s1{0.0f};
     float s2{0.0f};
-
-    float alpha0{0.0f};
-    float alpha{0.0f};
-    float rho{0.0f};
   };
 }

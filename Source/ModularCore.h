@@ -1,3 +1,5 @@
+#pragma once
+
 #include <cstdint>
 #include <array>
 #include <cstddef>
@@ -87,19 +89,19 @@ namespace spandan
 
         virtual float processSample(float input, const float *modulatedParamas) noexcept = 0;
 
-        static_assert(std::is_stamdard_layout<ModulationRoute>,
+        static_assert(std::is_standard_layout<ModulationRoute>::value,
                       "ModulationRoute must have a standard layout for c-compatible alignment.");
-        static_assert(std::is_trivially_copyable<ModulationRoute>,
+        static_assert(std::is_trivially_copyable<ModulationRoute>::value,
                       "ModulationRoute must be trivially copyable for real-time thread safety.");
 
-        static_assert(std::is_standard_layout<ModuleSlotConfig>,
+        static_assert(std::is_standard_layout<ModuleSlotConfig>::value,
                       "ModuleSlotConfig must have a standard layout for c-compatible alignment.");
-        static_assert(std::is_trivially_copyable<ModuleSlotConfig>,
+        static_assert(std::is_trivially_copyable<ModuleSlotConfig>::value,
                       "ModuleSlotConfig must be trivially copyable for real-time thread safety.");
 
-        static_assert(std::is_standard_layout<ModularGraphDefinition>,
+        static_assert(std::is_standard_layout<ModularGraphDefinition>::value,
                       "ModularGraphDefinition must have a standard layout for c-compatible alignment.");
-        static_assert(std::is_trivially_copyable<ModularGraphDefinition>,
+        static_assert(std::is_trivially_copyable<ModularGraphDefinition>::value,
                       "ModularGraphDefinition must be trivially copyable for double-buffering and real-time thread safety.");
     };
 }

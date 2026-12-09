@@ -14,169 +14,161 @@
 namespace spandan
 {
 
-	ADSR::ADSR() noexcept
+	void ADSR::prepare(double sampleRate) noexcept
 	{
+		currentSampleRate = (sampleRate > 1000.0) ? sampleRate : 44100.0;
 		reset();
-		setTargetRatioA(0.3f);
-		setTargetRatioDR(0.0001f);
-		setAttackTime(0.01f);
-		setDecayTime(0.1f);
-		setReleaseTime(0.2f);
-		setSustainLevel(1.0f);
-	}
-
-	void ADSR::setSampleRate(double newSampleRate) noexcept
-	{
-		if (newSampleRate > 0.0 && sampleRate != newSampleRate)
-		{
-			sampleRate = newSampleRate;
-			setAttackTime(attackTimeInSeconds);
-			setDecayTime(decayTimeInSeconds);
-			setReleaseTime(releaseTimeInSeconds);
-		}
+		calculateCoefficients();
 	}
 
 	void ADSR::reset() noexcept
 	{
-		state = env_idle;
-		output = 0.0f;
+		currentState = State::Idle;
+		outputLevel = 0.0f;
 	}
 
-	float ADSR::calcCoef(float rate, float targetRatio) const noexcept
+	void ADSR::setParameters(const Parameters &newParams) noexcept
 	{
-		if (rate <= 0.0f)
+		params.attackTimeSeconds = std::clamp(newParams.attackTimeSeconds, 0.001f, 30.0f);
+		params.decayTimeSeconds = std::clamp(newParams.decayTimeSeconds, 0.001f, 30.0f);
+		params.sustainLevel = std::clamp(newParams.sustainLevel, 0.0f, 1.0f);
+		params.releaseTimeSeconds = std::clamp(newParams.releaseTimeSeconds, 0.001f, 30.0f);
+
+		calculateCoefficients();
+	}
+
+	void ADSR::setAttackTime(float attackSeconds) noexcept
+	{
+		Parameters newParams = params;
+		newParams.attackTimeSeconds = attackSeconds;
+		setParameters(newParams);
+	}
+
+	void ADSR::setDecayTime(float decaySeconds) noexcept
+	{
+		Parameters newParams = params;
+		newParams.decayTimeSeconds = decaySeconds;
+		setParameters(newParams);
+	}
+
+	void ADSR::setSustainLevel(float sustain) noexcept
+	{
+		Parameters newParams = params;
+		newParams.sustainLevel = sustain;
+		setParameters(newParams);
+	}
+
+	void ADSR::setReleaseTime(float releaseSeconds) noexcept
+	{
+		Parameters newParams = params;
+		newParams.releaseTimeSeconds = releaseSeconds;
+		setParameters(newParams);
+	}
+
+	void ADSR::calculateCoefficients() noexcept
+	{
+		const auto calcRate = [this](float timeSec, float ratio) -> std::pair<float, float>
+		{
+			const float samples = std::max(1.0f, timeSec * static_cast<float>(currentSampleRate));
+			const float coef = std::exp(-std::log((1.0f + ratio) / ratio) / samples);
+			const float base = (ratio <= 0.001f) ? -ratio * (1.0f - coef) : (1.0f + ratio) * (1.0f - coef);
+			return {coef, base};
+		};
+
+		// Attack: targets (1.0 + targetRatioA)
+		const float attackSamples = std::max(1.0f, params.attackTimeSeconds * static_cast<float>(currentSampleRate));
+		attackCoef = std::exp(-std::log((1.0f + targetRatioA) / targetRatioA) / attackSamples);
+		attackBase = (1.0f + targetRatioA) * (1.0f - attackCoef);
+
+		// Decay: targets (params.sustainLevel - targetRatioDR)
+		const float decaySamples = std::max(1.0f, params.decayTimeSeconds * static_cast<float>(currentSampleRate));
+		decayCoef = std::exp(-std::log((1.0f + targetRatioDR) / targetRatioDR) / decaySamples);
+		decayBase = (params.sustainLevel - targetRatioDR) * (1.0f - decayCoef);
+
+		// Release: targets (-targetRatioDR)
+		const float releaseSamples = std::max(1.0f, params.releaseTimeSeconds * static_cast<float>(currentSampleRate));
+		releaseCoef = std::exp(-std::log((1.0f + targetRatioDR) / targetRatioDR) / releaseSamples);
+		releaseBase = -targetRatioDR * (1.0f - releaseCoef);
+	}
+
+	void ADSR::noteOn() noexcept
+	{
+		// Smooth retrigger: start attack from current level without resetting to 0
+		currentState = State::Attack;
+	}
+
+	void ADSR::noteOff() noexcept
+	{
+		if (currentState != State::Idle)
+		{
+			currentState = State::Release;
+		}
+	}
+
+	float ADSR::processSample(const float input, const float *modulationOffsets) noexcept
+	{
+		(void)input;
+
+		if (currentState == State::Idle)
+		{
+			outputLevel = 0.0f;
 			return 0.0f;
-
-		return std::exp(-std::log((1.0f + targetRatio) / targetRatio) / rate);
-	}
-
-	void ADSR::updateBaseMultipliers() noexcept
-	{
-		attackBase = (1.0f + targetRatioA) * (1.0f - attackCoef);
-		decayBase = (sustainLevel - targetRatioDR) * (1.0f - decayCoef);
-		releaseBase = -targetRatioDR * (1.0f - releaseCoef);
-	}
-
-	void ADSR::setAttackTime(float timeInSeconds) noexcept
-	{
-		attackTimeInSeconds = std::max(0.0f, timeInSeconds);
-		setAttackRate(attackTimeInSeconds * static_cast<float>(sampleRate));
-	}
-
-	void ADSR::setReleaseTime(float timeInSeconds) noexcept
-	{
-		releaseTimeInSeconds = std::max(0.0f, timeInSeconds);
-		setReleaseRate(releaseTimeInSeconds * static_cast<float>(sampleRate));
-	}
-
-	void ADSR::setDecayTime(float timeInSeconds) noexcept
-	{
-		decayTimeInSeconds = std::max(0.0f, timeInSeconds);
-		setDecayRate(decayTimeInSeconds * static_cast<float>(sampleRate));
-	}
-
-	void ADSR::setSustainLevel(float level) noexcept
-	{
-		sustainLevel = std::clamp(level, 0.0f, 1.0f);
-		decayBase = (sustainLevel - targetRatioDR) * (1.0f - decayCoef);
-	}
-
-	void ADSR::setAttackRate(float rateInSamples) noexcept
-	{
-		attackRate = std::max(0.0f, rateInSamples);
-		attackCoef = calcCoef(attackRate, targetRatioA);
-		attackBase = (1.0f + targetRatioA) * (1.0f - attackCoef);
-	}
-
-	void ADSR::setDecayRate(float rateInSamples) noexcept
-	{
-		decayRate = std::max(0.0f, rateInSamples);
-		decayCoef = calcCoef(decayRate, targetRatioDR);
-		decayBase = (sustainLevel - targetRatioDR) * (1.0f - decayCoef);
-	}
-
-	void ADSR::setReleaseRate(float rateInSamples) noexcept
-	{
-		releaseRate = std::max(0.0f, rateInSamples);
-		releaseCoef = calcCoef(releaseRate, targetRatioDR);
-		releaseBase = -targetRatioDR * (1.0f - releaseCoef);
-	}
-
-	void ADSR::setTargetRatioA(float targetRatio) noexcept
-	{
-		targetRatioA = std::max(0.000000001f, targetRatio);
-		attackCoef = calcCoef(attackRate, targetRatioA);
-		attackBase = (1.0f + targetRatioA) * (1.0f - attackCoef);
-	}
-
-	void ADSR::setTargetRatioDR(float targetRatio) noexcept
-	{
-		targetRatioDR = std::max(0.000000001f, targetRatio);
-		decayCoef = calcCoef(decayRate, targetRatioDR);
-		releaseCoef = calcCoef(releaseRate, targetRatioDR);
-		decayBase = (sustainLevel - targetRatioDR) * (1.0f - decayCoef);
-		releaseBase = -targetRatioDR * (1.0f - releaseCoef);
-	}
-
-	void ADSR::gate(bool on) noexcept
-	{
-		if (on)
-		{
-			if (state == env_idle)
-				output = 0.0f;
-
-			state = env_attack;
 		}
-		else if (state != env_idle)
+
+		// Apply sustain level modulation if provided
+		float effectiveSustain = params.sustainLevel;
+
+		if (modulationOffsets != nullptr)
 		{
-			state = env_release;
+			effectiveSustain += modulationOffsets[static_cast<size_t>(ParameterID::Sustain)];
+			effectiveSustain = std::clamp(effectiveSustain, 0.0f, 1.0f);
 		}
-	}
 
-	float ADSR::process() noexcept
-	{
-		switch (state)
+		switch (currentState)
 		{
-		case env_idle:
-			break;
-
-		case env_attack:
-			output = attackBase + output * attackCoef;
-			if (output >= 1.0f)
+		case State::Attack:
+		{
+			outputLevel = attackBase + outputLevel * attackCoef;
+			if (outputLevel >= 1.0f)
 			{
-				output = 1.0f;
-				state = env_decay;
+				outputLevel = 1.0f;
+				currentState = State::Decay;
 			}
 			break;
-
-		case env_decay:
-			output = decayBase + output * decayCoef;
-			if (output <= sustainLevel)
+		}
+		case State::Decay:
+		{
+			outputLevel = decayBase + outputLevel * decayCoef;
+			if (outputLevel <= effectiveSustain)
 			{
-				output = sustainLevel;
-				state = env_sustain;
+				outputLevel = effectiveSustain;
+				currentState = State::Sustain;
 			}
 			break;
-
-		case env_sustain:
-			output = sustainLevel;
+		}
+		case State::Sustain:
+		{
+			outputLevel = effectiveSustain;
 			break;
-
-		case env_release:
-			output = releaseBase + output * releaseCoef;
-			if (output <= 0.0f)
+		}
+		case State::Release:
+		{
+			outputLevel = releaseBase + outputLevel * releaseCoef;
+			if (outputLevel <= 0.0001f)
 			{
-				output = 0.0f;
-				state = env_idle;
+				outputLevel = 0.0f;
+				currentState = State::Idle;
 			}
 			break;
-
+		}
+		case State::Idle:
 		default:
-			jassertfalse;
+			outputLevel = 0.0f;
 			break;
 		}
 
-		return output;
+		// Unipolar bounded output [0.0, 1.0]
+		outputLevel = std::clamp(outputLevel, 0.0f, 1.0f);
+		return outputLevel;
 	}
-
 }
