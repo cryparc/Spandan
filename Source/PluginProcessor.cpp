@@ -8,7 +8,7 @@
 
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
-#include "SpandanVoice.h"
+
 #include <JuceHeader.h>
 #include <cmath>
 #include <algorithm>
@@ -41,7 +41,7 @@ namespace spandan
     //==============================================================================
     const juce::String SpandanAudioProcessor::getName() const
     {
-        return JucePlugin_Name;
+        return "Spandan";
     }
 
     bool SpandanAudioProcessor::acceptsMidi() const
@@ -107,19 +107,9 @@ namespace spandan
     {
         juce::ignoreUnused(samplesPerBlock);
 
-        synth.setCurrentPlaybackSampleRate(sampleRate);
-        synth.clearVoices();
-        synth.clearSounds();
-
-        synth.addSound(new SpandanSound());
-
-        constexpr int numVoices = 8;
-        for (int i = 0; i < numVoices; ++i)
-        {
-            auto *voice = new SpandanVoice();
-            voice->prepare(sampleRate);
-            synth.addVoice(voice);
-        }
+        updateGraphFromAPVTS();
+        voiceManager.prepare(sampleRate);
+        voiceManager.setGraphDefinition(&activeGraph);
     }
 
     void SpandanAudioProcessor::releaseResources()
@@ -226,9 +216,69 @@ namespace spandan
     }
 
     //==============================================================================
+
+    void SpandanAudioProcessor::updateGraphFromAPVTS() noexcept
+    {
+        const float osc1Waveform = apvts.getRawParameterValue("OSC1_WAVEFORM")->load();
+        const float osc2Waveform = apvts.getRawParameterValue("OSC2_WAVEFORM")->load();
+        const float osc2Detune = apvts.getRawParameterValue("OSC2_DETUNE")->load();
+        const float oscMix = apvts.getRawParameterValue("OSC_MIX")->load();
+        const float pulseWidth = apvts.getRawParameterValue("PULSE_WIDTH")->load();
+
+        const float filterType = apvts.getRawParameterValue("FILTER_TYPE")->load();
+        const float filterCutoff = apvts.getRawParameterValue("FILTER_CUTOFF")->load();
+        const float filterResonance = apvts.getRawParameterValue("FILTER_RESONANCE")->load();
+
+        const float attack = apvts.getRawParameterValue("ATTACK")->load();
+        const float decay = apvts.getRawParameterValue("DECAY")->load();
+        const float sustain = apvts.getRawParameterValue("SUSTAIN")->load();
+        const float release = apvts.getRawParameterValue("RELEASE")->load();
+
+        // Oscillator 1
+        auto &osc1Slot = activeGraph.moduleslots[0];
+        osc1Slot.type = ModuleType::Oscillator;
+        osc1Slot.isBypassed = false;
+
+        osc1Slot.baseParams[static_cast<size_t>(ParameterID::Waveform)] = osc1Waveform;
+        osc1Slot.baseParams[static_cast<size_t>(ParameterID::PulseWidth)] = pulseWidth;
+        osc1Slot.baseParams[static_cast<size_t>(ParameterID::Level)] = 1.0f - oscMix;
+
+        // Oscillator 2
+        auto &osc2Slot = activeGraph.moduleslots[1];
+        osc2Slot.type = ModuleType::Oscillator;
+        osc2Slot.isBypassed = false;
+
+        osc2Slot.baseParams[static_cast<size_t>(ParameterID::Waveform)] = osc2Waveform;
+        osc2Slot.baseParams[static_cast<size_t>(ParameterID::FineTune)] = osc2Detune;
+        osc2Slot.baseParams[static_cast<size_t>(ParameterID::PulseWidth)] = pulseWidth;
+        osc2Slot.baseParams[static_cast<size_t>(ParameterID::Level)] = oscMix;
+
+        // Filters
+        auto &filterSlot = activeGraph.moduleslots[2];
+        filterSlot.type = ModuleType::Filter;
+        filterSlot.isBypassed = false;
+
+        filterSlot.baseParams[static_cast<size_t>(ParameterID::FilterType)] = filterType;
+        filterSlot.baseParams[static_cast<size_t>(ParameterID::Cutoff)] = filterCutoff;
+        filterSlot.baseParams[static_cast<size_t>(ParameterID::Resonance)] = filterResonance;
+
+        // ADSR Envelope
+        auto &adsrSlot = activeGraph.moduleslots[3];
+        adsrSlot.type = ModuleType::ADSR;
+        adsrSlot.isBypassed = false;
+
+        adsrSlot.baseParams[static_cast<size_t>(ParameterID::Attack)] = attack;
+        adsrSlot.baseParams[static_cast<size_t>(ParameterID::Decay)] = decay;
+        adsrSlot.baseParams[static_cast<size_t>(ParameterID::Sustain)] = sustain;
+        adsrSlot.baseParams[static_cast<size_t>(ParameterID::Release)] = release;
+    }
+
+    //==============================================================================
     void SpandanAudioProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuffer &midiMessages)
     {
         juce::ScopedNoDenormals noDenormals;
+
+        const int numSamples = buffer.getNumSamples();
 
         keyboardState.processNextMidiBuffer(midiMessages, 0, buffer.getNumSamples(), true);
 
@@ -238,34 +288,10 @@ namespace spandan
         for (auto i = totalNumInputChannels; i < totalNumOutputChannels; ++i)
             buffer.clear(i, 0, buffer.getNumSamples());
 
-        const SynthParameters params{
-            static_cast<int>(*apvts.getRawParameterValue("OSC1_WAVEFORM")),
-            static_cast<int>(*apvts.getRawParameterValue("OSC2_WAVEFORM")),
-
-            *apvts.getRawParameterValue("OSC2_DETUNE"),
-            *apvts.getRawParameterValue("OSC_MIX"),
-            *apvts.getRawParameterValue("PULSE_WIDTH"),
-
-            *apvts.getRawParameterValue("FM_AMOUNT"),
-
-            static_cast<int>(*apvts.getRawParameterValue("FILTER_TYPE")),
-            *apvts.getRawParameterValue("FILTER_CUTOFF"),
-            *apvts.getRawParameterValue("FILTER_RESONANCE"),
-            *apvts.getRawParameterValue("ATTACK"),
-            *apvts.getRawParameterValue("DECAY"),
-            *apvts.getRawParameterValue("SUSTAIN"),
-            *apvts.getRawParameterValue("RELEASE")};
-
-        for (int i = 0; i < synth.getNumVoices(); ++i)
-        {
-            if (auto *voice = dynamic_cast<SpandanVoice *>(synth.getVoice(i)))
-                voice->updateParameters(params);
-        }
-
-        const int numSamples = buffer.getNumSamples();
         buffer.clear();
 
-        synth.renderNextBlock(buffer, midiMessages, 0, numSamples);
+        updateGraphFromAPVTS();
+        voiceManager.renderBlockWithHeadroom(buffer, midiMessages, 0, numSamples);
 
         constexpr float masterGain = 0.25f;
         buffer.applyGain(masterGain);
@@ -303,9 +329,7 @@ namespace spandan
         // You should use this method to restore your parameters from this memory block,
         // whose contents will have been created by the getStateInformation() call.
     }
-
 }
-
 //==============================================================================
 // This creates new instances of the plugin..
 juce::AudioProcessor *JUCE_CALLTYPE createPluginFilter()
