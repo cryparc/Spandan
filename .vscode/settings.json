@@ -1,0 +1,5 @@
+{
+    "editor.inlineSuggest.enabled": false,
+    "github.copilot.nextEditSuggestions.enabled": false,
+    "editor.hover.enabled": false
+}

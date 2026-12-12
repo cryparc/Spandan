@@ -41,11 +41,12 @@ if(SPANDAN_BUILD_PLUGIN)
             Source/ADSR.cpp
             Source/ADSR.h
             Source/StateVariableFilter.h
-            Source/SpandanVoice.h
-            Source/SpandanVoice.cpp
             Source/AudioFifo.h
             Source/OscilloscopeComponent.h
             Source/CyberJungleLookAndFeel.h
+            Source/ModularVoice.h
+            Source/ModularVoice.cpp
+            Source/VoiceManager.h
     )
 
     # 4. Link JUCE Modules

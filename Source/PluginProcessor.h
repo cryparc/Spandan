@@ -9,7 +9,9 @@
 #pragma once
 
 #include <JuceHeader.h>
-#include "SpandanVoice.h"
+#include "ModularCore.h"
+#include "VoiceManager.h"
+
 #include "AudioFifo.h"
 #include "OscilloscopeComponent.h"
 
@@ -66,11 +68,12 @@ namespace spandan
     juce::AudioProcessorValueTreeState apvts;
 
   private:
-    juce::Synthesiser synth;
+    VoiceManager voiceManager;
+    ModularGraphDefinition activeGraph{};
 
+    void updateGraphFromAPVTS() noexcept;
     juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
-    //==============================================================================
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SpandanAudioProcessor)
   };
 }
