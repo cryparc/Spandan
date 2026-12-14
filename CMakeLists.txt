@@ -9,8 +9,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 option(SPANDAN_BUILD_PLUGIN "Build the JUCE plugin targets" ON)
 
 if(SPANDAN_BUILD_PLUGIN)
-    # 1. Include JUCE
-    add_subdirectory(JUCE)
+
+# 1. Include JUCE
+add_subdirectory(JUCE)
 
     # 2. Declare the Plugin
     juce_add_plugin(Spandan
@@ -80,10 +81,26 @@ endif()
 # 6. Unit Tests
 enable_testing()
 add_executable(SpandanTests
-    tests/dsp_unit_tests.cpp
-    Source/Oscillator.cpp
+    tests/main.cpp 
+    tests/OscillatorTests.cpp 
+    tests/FilterTests.cpp 
+    tests/AdsrTests.cpp 
+    tests/FifoTests.cpp 
+    
+    Source/Oscillator.cpp 
     Source/ADSR.cpp
 )
 target_include_directories(SpandanTests PRIVATE Source)
 target_compile_features(SpandanTests PRIVATE cxx_std_20)
-add_test(NAME SpandanDspTests COMMAND SpandanTests)
+
+if(SPANDAN_BUILD_PLUGIN)
+    target_sources(SpandanTests PRIVATE 
+        tests/AllocationTests.cpp 
+        Source/ModularVoice.cpp )
+
+    target_link_libraries(SpandanTests PRIVATE juce::juce_audio_basics) 
+    target_compile_definitions(SpandanTests PRIVATE SPANDAN_HAS_JUCE=1) 
+        
+endif()
+    
+add_test(NAME SpandanEngineTests COMMAND SpandanTests)
