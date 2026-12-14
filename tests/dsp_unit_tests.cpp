@@ -46,7 +46,7 @@ static void testStateVariableFilter()
 
     std::array<float, static_cast<size_t>(spandan::ParameterID::Count)> mods{};
 
-    // 1. Dirac delta + rapid cutoff sweep: assert zero NaN/Inf
+    // Dirac delta + rapid cutoff sweep: assert zero NaN/Inf
     for (int i = 0; i < 10000; ++i)
     {
         const float input = (i == 0) ? 1.0f : 0.0f;
@@ -55,7 +55,7 @@ static void testStateVariableFilter()
         assert(std::isfinite(out));
     }
 
-    // 2\. Passband (100 Hz) vs Stopband (10 kHz) at 1000 Hz cutoff
+    // Passband (100 Hz) vs Stopband (10 kHz) at 1000 Hz cutoff
     svf.reset();
     svf.setCutoff(1000.0f);
     svf.setResonance(0.707f);
