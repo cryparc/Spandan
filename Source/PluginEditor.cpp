@@ -12,7 +12,6 @@
 namespace spandan
 {
 
-    //==============================================================================
     SpandanAudioProcessorEditor::SpandanAudioProcessorEditor(SpandanAudioProcessor &p)
         : AudioProcessorEditor(&p),
           audioProcessor(p),
@@ -26,71 +25,11 @@ namespace spandan
 
         addAndMakeVisible(keyboardComponent);
         addAndMakeVisible(oscilloscopeComponent);
-
-        osc1WaveformSelector.addItemList({"Sine", "Saw", "Square", "Triangle", "Pulse", "Noise"}, 1);
-        addAndMakeVisible(osc1WaveformSelector);
-        osc1WaveAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
-            audioProcessor.apvts, "OSC1_WAVEFORM", osc1WaveformSelector);
-
-        osc2WaveformSelector.addItemList({"Sine", "Saw", "Square", "Triangle", "Pulse", "Noise"}, 1);
-        addAndMakeVisible(osc2WaveformSelector);
-        osc2WaveAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
-            audioProcessor.apvts, "OSC2_WAVEFORM", osc2WaveformSelector);
-
-        filterTypeSelector.addItemList({"Low-Pass", "High-Pass", "Band-Pass"}, 1);
-        addAndMakeVisible(filterTypeSelector);
-        filterTypeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
-            audioProcessor.apvts, "FILTER_TYPE", filterTypeSelector);
-
-        for (auto *s : {&pulseWidthSlider, &fmSlider, &osc2DetuneSlider, &oscMixSlider, &filterCutoffSlider, &filterResonanceSlider, &attackSlider, &decaySlider, &sustainSlider, &releaseSlider})
-        {
-            s->setLookAndFeel(&cyberJungleLookAndFeel);
-            s->setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-
-            s->setColour(juce::Slider::textBoxTextColourId, juce::Colour(0xff1e5631));
-            s->setColour(juce::Slider::textBoxBackgroundColourId, juce::Colour(0xffe2f5e8));
-            s->setColour(juce::Slider::textBoxOutlineColourId, juce::Colour(0x662e8b57));
-
-            s->setTextBoxStyle(juce::Slider::TextBoxBelow, false, 54, 18);
-            addAndMakeVisible(*s);
-        }
-
-        pulseWidthAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-            audioProcessor.apvts, "PULSE_WIDTH", pulseWidthSlider);
-
-        fmAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-            audioProcessor.apvts, "FM_AMOUNT", fmSlider);
-
-        osc2DetuneAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-            audioProcessor.apvts, "OSC2_DETUNE", osc2DetuneSlider);
-
-        oscMixAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-            audioProcessor.apvts, "OSC_MIX", oscMixSlider);
-
-        filterCutoffAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-            audioProcessor.apvts, "FILTER_CUTOFF", filterCutoffSlider);
-
-        filterResonanceAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-            audioProcessor.apvts, "FILTER_RESONANCE", filterResonanceSlider);
-
-        attackAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-            audioProcessor.apvts, "ATTACK", attackSlider);
-        decayAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-            audioProcessor.apvts, "DECAY", decaySlider);
-        sustainAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-            audioProcessor.apvts, "SUSTAIN", sustainSlider);
-        releaseAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-            audioProcessor.apvts, "RELEASE", releaseSlider);
+        addAndMakeVisible(modularRackComponent);
     }
 
-    //==============================================================================
     SpandanAudioProcessorEditor::~SpandanAudioProcessorEditor()
     {
-        for (auto *s : {&pulseWidthSlider, &fmSlider, &osc2DetuneSlider, &oscMixSlider, &filterCutoffSlider, &filterResonanceSlider, &attackSlider, &decaySlider, &sustainSlider, &releaseSlider})
-        {
-            s->setLookAndFeel(nullptr);
-        }
-
         setLookAndFeel(nullptr);
     }
 
@@ -161,65 +100,40 @@ namespace spandan
         const juce::String appTitle = juce::CharPointer_UTF8("SPANDAN (\xE0\xA4\xB8\xE0\xA5\x8D\xE0\xA4\xAA\xE0\xA4\x82\xE0\xA4\xA6\xE0\xA4\xA8)");
 
         g.setFont(juce::FontOptions(24.0f, juce::Font::bold));
-
         g.setColour(juce::Colour(0x402e8b57));
         g.drawText(appTitle, 0, 10, getWidth(), 28, juce::Justification::centred);
         g.setColour(juce::Colour(0xff1e5631));
         g.drawText(appTitle, 0, 8, getWidth(), 28, juce::Justification::centred);
 
-        g.setFont(juce::FontOptions(12.0f, juce::Font::plain));
-        g.setColour(juce::Colour(0xff8b4513));
-        g.drawText("ADVANCED REAL-TIME POLYPHONIC SYNTHESIZER", 0, 34, getWidth(), 16, juce::Justification::centred);
-
-        g.setFont(juce::FontOptions(11.0f, juce::Font::italic));
-        g.setColour(juce::Colour(0xff1e5631));
-        g.drawText("By Prashant Singh & Parth Srivastava", 0, 49, getWidth(), 15, juce::Justification::centred);
-
-        drawCyberPanel(g, juce::Rectangle<int>(15, 75, 280, 205), "OSCILLATOR 1");
-        drawCyberPanel(g, juce::Rectangle<int>(310, 75, 280, 205), "OSCILLATOR 2");
-        drawCyberPanel(g, juce::Rectangle<int>(605, 75, 300, 205), "FILTER ENGINE");
-
-        drawCyberPanel(g, juce::Rectangle<int>(15, 290, 420, 200), "AMP ENVELOPE (ADSR)");
-        drawCyberPanel(g, juce::Rectangle<int>(445, 290, 460, 200), "LIVE TIME-DOMAIN MONITOR");
-
-        g.setColour(juce::Colour(0xff8b4513));
-        g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
-
-        g.drawText("PULSE WIDTH", 40, 150, 75, 14, juce::Justification::centred);
-        g.drawText("FM DEPTH", 175, 150, 75, 14, juce::Justification::centred);
-
-        g.drawText("DETUNE", 335, 150, 75, 14, juce::Justification::centred);
-        g.drawText("MIX RATIO", 470, 150, 75, 14, juce::Justification::centred);
-
-        g.drawText("CUTOFF", 640, 150, 75, 14, juce::Justification::centred);
-        g.drawText("RESONANCE", 785, 150, 75, 14, juce::Justification::centred);
-
-        g.drawText("ATTACK", 30, 335, 75, 14, juce::Justification::centred);
-        g.drawText("DECAY", 125, 335, 75, 14, juce::Justification::centred);
-        g.drawText("SUSTAIN", 220, 335, 75, 14, juce::Justification::centred);
-        g.drawText("RELEASE", 315, 335, 75, 14, juce::Justification::centred);
+        drawCyberPanel(g, juce::Rectangle<int>(600, 50, 305, 195), "LIVE OUTPUT MONITOR");
     }
 
     void SpandanAudioProcessorEditor::resized()
     {
-        osc1WaveformSelector.setBounds(35, 110, 240, 26);
-        pulseWidthSlider.setBounds(40, 168, 75, 80);
-        fmSlider.setBounds(175, 168, 75, 80);
+        auto area = getLocalBounds();
 
-        osc2WaveformSelector.setBounds(330, 110, 240, 26);
-        osc2DetuneSlider.setBounds(335, 168, 75, 85);
-        oscMixSlider.setBounds(470, 168, 75, 80);
+        // Reserve top header
+        area.removeFromTop(50);
 
-        filterTypeSelector.setBounds(625, 110, 260, 26);
-        filterCutoffSlider.setBounds(640, 168, 75, 80);
-        filterResonanceSlider.setBounds(785, 168, 75, 80);
+        // Bottom MIDI keyboard strip
+        auto keyboardArea = area.removeFromBottom(85).reduced(15, 5);
+        keyboardComponent.setBounds(keyboardArea);
 
-        attackSlider.setBounds(30, 355, 75, 80);
-        decaySlider.setBounds(125, 355, 75, 80);
-        sustainSlider.setBounds(220, 355, 75, 80);
-        releaseSlider.setBounds(315, 355, 75, 80);
+        // Middle workspace
+        auto workspace = area.reduced(15, 0);
+        workspace.removeFromBottom(10);
 
-        oscilloscopeComponent.setBounds(460, 325, 430, 150);
-        keyboardComponent.setBounds(15, 500, 890, 125);
+        // Left/main: Scrollable Modular Rack
+        modularRackComponent.setBounds(workspace.removeFromLeft(570));
+
+        // Gap between rack and oscilloscope
+        workspace.removeFromLeft(15);
+
+        // Right: Oscilloscope
+        auto rightColumn = workspace;
+        auto scopePanel = rightColumn.removeFromTop(195);
+
+        scopePanel.removeFromTop(26); // panel header
+        oscilloscopeComponent.setBounds(scopePanel.reduced(6));
     }
 }

@@ -137,80 +137,152 @@ namespace spandan
 #endif
 
     //==============================================================================
+    namespace
+    {
+        juce::NormalisableRange<float> getRangeForParameterID(spandan::ParameterID parameterId)
+        {
+            switch (parameterId)
+            {
+            case spandan::ParameterID::Pitch:
+                return {-24.0f, 24.0f, 12.0f}; // Octave steps in semitones
+
+            case spandan::ParameterID::FineTune:
+                return {-100.0f, 100.0f, 0.1f}; // Cents
+
+            case spandan::ParameterID::Waveform:
+                return {0.0f, 4.0f, 1.0f}; // 0..4
+
+            case spandan::ParameterID::PulseWidth:
+                return {0.05f, 0.95f, 0.01f};
+
+            case spandan::ParameterID::Cutoff:
+                return {20.0f, 20000.0f, 1.0f, 0.3f};
+
+            case spandan::ParameterID::Resonance:
+                return {0.5f, 10.0f, 0.01f};
+
+            case spandan::ParameterID::FilterType:
+                return {0.0f, 3.0f, 1.0f}; // 0..3
+
+            case spandan::ParameterID::Attack:
+                return {0.001f, 5.0f, 0.001f, 0.4f};
+
+            case spandan::ParameterID::Decay:
+                return {0.001f, 5.0f, 0.001f, 0.4f};
+
+            case spandan::ParameterID::Sustain:
+                return {0.0f, 1.0f, 0.01f};
+
+            case spandan::ParameterID::Release:
+                return {0.001f, 5.0f, 0.001f, 0.4f};
+
+            case spandan::ParameterID::Drive:
+                return {0.0f, 1.0f, 0.01f};
+
+            case spandan::ParameterID::Level:
+                return {0.0f, 1.0f, 0.01f};
+
+            case spandan::ParameterID::Pan:
+                return {-1.0f, 1.0f, 0.01f};
+
+            case spandan::ParameterID::ModAmount:
+                return {-1.0f, 1.0f, 0.01f};
+
+            default:
+                return {0.0f, 1.0f, 0.01f};
+            }
+        }
+
+        float getDefaultForParameterID(size_t slotIndex, spandan::ParameterID parameterId)
+        {
+            switch (parameterId)
+            {
+            case spandan::ParameterID::Pitch:
+                return 0.0f;
+
+            case spandan::ParameterID::FineTune:
+                return (slotIndex == 1) ? 7.0f : 0.0f;
+
+            case spandan::ParameterID::Waveform:
+                return (slotIndex == 1) ? 1.0f : 1.0f; // Saw
+
+            case spandan::ParameterID::PulseWidth:
+                return 0.5f;
+
+            case spandan::ParameterID::Cutoff:
+                return 2400.0f;
+
+            case spandan::ParameterID::Resonance:
+                return 0.707f;
+
+            case spandan::ParameterID::FilterType:
+                return 0.0f;
+
+            case spandan::ParameterID::Attack:
+                return 0.01f;
+
+            case spandan::ParameterID::Decay:
+                return 0.2f;
+
+            case spandan::ParameterID::Sustain:
+                return 0.75f;
+
+            case spandan::ParameterID::Release:
+                return 0.25f;
+
+            case spandan::ParameterID::Level:
+                return 0.5f;
+
+            default:
+                return 0.0f;
+            }
+        }
+    }
+
     juce::AudioProcessorValueTreeState::ParameterLayout SpandanAudioProcessor::createParameterLayout()
     {
-        juce::AudioProcessorValueTreeState::ParameterLayout layout;
-
         std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
 
-        params.push_back(std::make_unique<juce::AudioParameterChoice>(
-            juce::ParameterID{"OSC1_WAVEFORM", 1},
-            "Oscillator 1 Waveform",
-            juce::StringArray{"Sine", "Saw", "Square", "Triangle", "Pulse", "Noise"}, 0));
+        const juce::StringArray moduleChoices{"Empty", "Oscillator", "Filter", "ADSR"};
+        constexpr size_t paramCount = static_cast<size_t>(ParameterID::Count);
 
-        params.push_back(std::make_unique<juce::AudioParameterChoice>(
-            juce::ParameterID{"OSC2_WAVEFORM", 1},
-            "Oscillator 2 Waveform",
-            juce::StringArray{"Sine", "Saw", "Square", "Triangle", "Pulse", "Noise"}, 0));
+        for (size_t slotIndex = 0; slotIndex < MAX_MODULE_SLOTS; ++slotIndex)
+        {
+            int defaultTypeIndex = 0; // Empty
 
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
-            juce::ParameterID{"OSC2_DETUNE", 1},
-            "Oscillator 2 Detune (Cents)",
-            juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f));
+            if (slotIndex == 0 || slotIndex == 1)
+                defaultTypeIndex = 1; // Oscillator
 
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
-            juce::ParameterID{"OSC_MIX", 1},
-            "Oscillator Mix Ratio",
-            juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.5f));
+            else if (slotIndex == 2)
+                defaultTypeIndex = 2; // Filter
 
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
-            juce::ParameterID{"PULSE_WIDTH", 1},
-            "Pulse Width",
-            juce::NormalisableRange<float>(0.01f, 0.99f, 0.01f), 0.5f));
+            else if (slotIndex == 3)
+                defaultTypeIndex = 3; // ADSR
 
-        params.push_back(std::make_unique<juce::AudioParameterChoice>(
-            juce::ParameterID{"FILTER_TYPE", 1},
-            "Filter Type",
-            juce::StringArray{"Low-Pass", "High-Pass", "Band-Pass"}, 0));
+            const auto slotPrefix = "slot_" + juce::String(slotIndex) + "_";
 
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
-            juce::ParameterID{"FILTER_CUTOFF", 1},
-            "Filter Cutoff (Hz)",
-            juce::NormalisableRange<float>(20.0f, 20000.0f, 0.1f, 0.5f),
-            1000.0f));
+            params.push_back(std::make_unique<juce::AudioParameterChoice>(
+                juce::ParameterID{slotPrefix + "type", 1},
+                "Slot " + juce::String(slotIndex + 1) + " Type",
+                moduleChoices,
+                defaultTypeIndex));
 
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
-            juce::ParameterID{"FILTER_RESONANCE", 1},
-            "Filter Resonance (Q)",
-            juce::NormalisableRange<float>(0.707f, 10.0f, 0.01f),
-            0.707f));
+            params.push_back(std::make_unique<juce::AudioParameterBool>(
+                juce::ParameterID{slotPrefix + "bypass", 1},
+                "Slot " + juce::String(slotIndex + 1) + " Bypass",
+                false));
 
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
-            juce::ParameterID{"ATTACK", 1},
-            "Attack",
-            juce::NormalisableRange<float>(0.001f, 5.0f, 0.001f),
-            0.3f));
+            for (size_t paramIndex = 0; paramIndex < paramCount; ++paramIndex)
+            {
+                const auto paramIdEnum = static_cast<ParameterID>(paramIndex);
 
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
-            juce::ParameterID{"DECAY", 1},
-            "Decay",
-            juce::NormalisableRange<float>(0.001f, 5.0f, 0.001f), 0.3f));
-
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
-            juce::ParameterID{"SUSTAIN", 1},
-            "Sustain",
-            juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.8f));
-
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
-            juce::ParameterID{"RELEASE", 1},
-            "Release",
-            juce::NormalisableRange<float>(0.001f, 5.0f, 0.001f), 0.3f));
-
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
-            juce::ParameterID{"FM_AMOUNT", 1},
-            "FM Amount",
-            juce::NormalisableRange<float>(0.0f, 5.0f, 0.01f),
-            0.0f));
+                params.push_back(std::make_unique<juce::AudioParameterFloat>(
+                    juce::ParameterID{slotPrefix + "param_" + juce::String(paramIndex), 1},
+                    "Slot " + juce::String(slotIndex + 1) + " Param " + juce::String(paramIndex),
+                    getRangeForParameterID(paramIdEnum),
+                    getDefaultForParameterID(slotIndex, paramIdEnum)));
+            }
+        }
 
         return {params.begin(), params.end()};
     }
@@ -219,58 +291,42 @@ namespace spandan
 
     void SpandanAudioProcessor::updateGraphFromAPVTS() noexcept
     {
-        const float osc1Waveform = apvts.getRawParameterValue("OSC1_WAVEFORM")->load();
-        const float osc2Waveform = apvts.getRawParameterValue("OSC2_WAVEFORM")->load();
-        const float osc2Detune = apvts.getRawParameterValue("OSC2_DETUNE")->load();
-        const float oscMix = apvts.getRawParameterValue("OSC_MIX")->load();
-        const float pulseWidth = apvts.getRawParameterValue("PULSE_WIDTH")->load();
+        constexpr size_t paramCount = static_cast<size_t>(ParameterID::Count);
 
-        const float filterType = apvts.getRawParameterValue("FILTER_TYPE")->load();
-        const float filterCutoff = apvts.getRawParameterValue("FILTER_CUTOFF")->load();
-        const float filterResonance = apvts.getRawParameterValue("FILTER_RESONANCE")->load();
+        for (size_t slotIndex = 0; slotIndex < MAX_MODULE_SLOTS; ++slotIndex)
+        {
+            const auto slotPrefix = "slot_" + juce::String(slotIndex) + "_";
 
-        const float attack = apvts.getRawParameterValue("ATTACK")->load();
-        const float decay = apvts.getRawParameterValue("DECAY")->load();
-        const float sustain = apvts.getRawParameterValue("SUSTAIN")->load();
-        const float release = apvts.getRawParameterValue("RELEASE")->load();
+            const int typeIndex = static_cast<int>(apvts.getRawParameterValue(slotPrefix + "type")->load());
+            const bool isBypassed = apvts.getRawParameterValue(slotPrefix + "bypass")->load() > 0.5f;
 
-        // Oscillator 1
-        auto &osc1Slot = activeGraph.moduleslots[0];
-        osc1Slot.type = ModuleType::Oscillator;
-        osc1Slot.isBypassed = false;
+            auto &slotConfig = activeGraph.moduleslots[slotIndex];
+            slotConfig.type = static_cast<ModuleType>(std::clamp(typeIndex, 0, 3));
+            slotConfig.isBypassed = isBypassed;
 
-        osc1Slot.baseParams[static_cast<size_t>(ParameterID::Waveform)] = osc1Waveform;
-        osc1Slot.baseParams[static_cast<size_t>(ParameterID::PulseWidth)] = pulseWidth;
-        osc1Slot.baseParams[static_cast<size_t>(ParameterID::Level)] = 1.0f - oscMix;
+            for (size_t paramIndex = 0; paramIndex < paramCount; ++paramIndex)
+            {
+                slotConfig.baseParams[paramIndex] =
+                    apvts.getRawParameterValue(slotPrefix + "param_" + juce::String(paramIndex))->load();
+            }
+        }
+    }
 
-        // Oscillator 2
-        auto &osc2Slot = activeGraph.moduleslots[1];
-        osc2Slot.type = ModuleType::Oscillator;
-        osc2Slot.isBypassed = false;
+    void SpandanAudioProcessor::getStateInformation(juce::MemoryBlock &destData)
+    {
+        auto state = apvts.copyState();
+        std::unique_ptr<juce::XmlElement> xml(state.createXml());
+        copyXmlToBinary(*xml, destData);
+    }
 
-        osc2Slot.baseParams[static_cast<size_t>(ParameterID::Waveform)] = osc2Waveform;
-        osc2Slot.baseParams[static_cast<size_t>(ParameterID::FineTune)] = osc2Detune;
-        osc2Slot.baseParams[static_cast<size_t>(ParameterID::PulseWidth)] = pulseWidth;
-        osc2Slot.baseParams[static_cast<size_t>(ParameterID::Level)] = oscMix;
-
-        // Filters
-        auto &filterSlot = activeGraph.moduleslots[2];
-        filterSlot.type = ModuleType::Filter;
-        filterSlot.isBypassed = false;
-
-        filterSlot.baseParams[static_cast<size_t>(ParameterID::FilterType)] = filterType;
-        filterSlot.baseParams[static_cast<size_t>(ParameterID::Cutoff)] = filterCutoff;
-        filterSlot.baseParams[static_cast<size_t>(ParameterID::Resonance)] = filterResonance;
-
-        // ADSR Envelope
-        auto &adsrSlot = activeGraph.moduleslots[3];
-        adsrSlot.type = ModuleType::ADSR;
-        adsrSlot.isBypassed = false;
-
-        adsrSlot.baseParams[static_cast<size_t>(ParameterID::Attack)] = attack;
-        adsrSlot.baseParams[static_cast<size_t>(ParameterID::Decay)] = decay;
-        adsrSlot.baseParams[static_cast<size_t>(ParameterID::Sustain)] = sustain;
-        adsrSlot.baseParams[static_cast<size_t>(ParameterID::Release)] = release;
+    void SpandanAudioProcessor::setStateInformation(const void *data, int sizeInBytes)
+    {
+        std::unique_ptr<juce::XmlElement> xmlState(getXmlFromBinary(data, sizeInBytes));
+        if (xmlState != nullptr && xmlState->hasTagName(apvts.state.getType()))
+        {
+            apvts.replaceState(juce::ValueTree::fromXml(*xmlState));
+            updateGraphFromAPVTS();
+        }
     }
 
     //==============================================================================
@@ -312,22 +368,6 @@ namespace spandan
     juce::AudioProcessorEditor *SpandanAudioProcessor::createEditor()
     {
         return new SpandanAudioProcessorEditor(*this);
-    }
-
-    //==============================================================================
-    void SpandanAudioProcessor::getStateInformation(juce::MemoryBlock &destData)
-    {
-        juce::ignoreUnused(destData);
-        // You should use this method to store your parameters in the memory block.
-        // You could do that either as raw data, or use the XML or ValueTree classes
-        // as intermediaries to make it easy to save and load complex data.
-    }
-
-    void SpandanAudioProcessor::setStateInformation(const void *data, int sizeInBytes)
-    {
-        juce::ignoreUnused(data, sizeInBytes);
-        // You should use this method to restore your parameters from this memory block,
-        // whose contents will have been created by the getStateInformation() call.
     }
 }
 //==============================================================================
