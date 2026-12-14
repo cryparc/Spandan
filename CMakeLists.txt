@@ -47,7 +47,11 @@ if(SPANDAN_BUILD_PLUGIN)
             Source/ModularVoice.h
             Source/ModularVoice.cpp
             Source/VoiceManager.h
-    )
+            Source/ModularBrowserComponent.h
+            Source/ModularBrowserComponent.cpp
+            Source/ModularRackComponent.h
+            Source/ModularRackComponent.cpp
+        )
 
     # 4. Link JUCE Modules
     target_link_libraries(Spandan

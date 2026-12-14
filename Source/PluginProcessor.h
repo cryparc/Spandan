@@ -67,11 +67,14 @@ namespace spandan
     //==============================================================================
     juce::AudioProcessorValueTreeState apvts;
 
+    //==============================================================================
+    void updateGraphFromAPVTS() noexcept;
+
+    //==============================================================================
   private:
     VoiceManager voiceManager;
     ModularGraphDefinition activeGraph{};
 
-    void updateGraphFromAPVTS() noexcept;
     juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SpandanAudioProcessor)

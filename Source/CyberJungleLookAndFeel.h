@@ -42,6 +42,11 @@ namespace spandan
       setColour(juce::PopupMenu::textColourId, juce::Colour(0xff1e5631));
       setColour(juce::PopupMenu::highlightedBackgroundColourId, juce::Colour(0xff2e8b57));
       setColour(juce::PopupMenu::highlightedTextColourId, juce::Colours::white);
+
+      setColour(juce::TextButton::buttonColourId, juce::Colour(0xffe2f5e8));
+      setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff2e8b57));
+      setColour(juce::TextButton::textColourOffId, juce::Colour(0xff1e5631));
+      setColour(juce::TextButton::textColourOnId, juce::Colours::white);
     }
 
     juce::Label *createSliderTextBox(juce::Slider &slider) override
