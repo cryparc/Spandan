@@ -40,6 +40,12 @@ namespace spandan
         Level,
         Pan,
         ModAmount,
+        Octave,
+        Semitone,
+        UnisonVoices,
+        UnisonDetune,
+        UnisonBlend,
+        Mix,
         Count
     };
 

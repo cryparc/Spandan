@@ -409,3 +409,5 @@ DerivedData/
 *.xcworkspace/*
 !*.xcworkspace/contents.xcworkspace
 .DS_Store
+
+.vscode/

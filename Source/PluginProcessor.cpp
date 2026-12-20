@@ -188,6 +188,24 @@ namespace spandan
             case spandan::ParameterID::ModAmount:
                 return {-1.0f, 1.0f, 0.01f};
 
+            case spandan::ParameterID::Octave:
+                return juce::NormalisableRange<float>(-4.0f, 4.0f, 1.0f);
+
+            case spandan::ParameterID::Semitone:
+                return juce::NormalisableRange<float>(-12.0f, 12.0f, 1.0f);
+
+            case spandan::ParameterID::UnisonVoices:
+                return juce::NormalisableRange<float>(1.0f, 8.0f, 1.0f);
+
+            case spandan::ParameterID::UnisonDetune:
+                return juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f);
+
+            case spandan::ParameterID::UnisonBlend:
+                return juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f);
+
+            case spandan::ParameterID::Mix:
+                return juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f);
+
             default:
                 return {0.0f, 1.0f, 0.01f};
             }
@@ -233,11 +251,31 @@ namespace spandan
             case spandan::ParameterID::Level:
                 return 0.5f;
 
+            case spandan::ParameterID::Octave:
+                return 0.0f;
+
+            case spandan::ParameterID::Semitone:
+                return 0.0f;
+
+            case spandan::ParameterID::UnisonVoices:
+                return 1.0f;
+
+            case spandan::ParameterID::UnisonDetune:
+                return 0.0f;
+
+            case spandan::ParameterID::UnisonBlend:
+                return 1.0f;
+
+            case spandan::ParameterID::Mix:
+                return 1.0f;
+
             default:
                 return 0.0f;
             }
         }
     }
+
+    //==============================================================================
 
     juce::AudioProcessorValueTreeState::ParameterLayout SpandanAudioProcessor::createParameterLayout()
     {
