@@ -73,6 +73,10 @@ namespace spandan
 
         const float readPhase = wrapPhase(currentPhase + phaseModulation);
 
+        const float warpedPhase = (readPhase < effectivePulseWidth)
+                                      ? 0.5f * (readPhase / effectivePulseWidth)
+                                      : 0.5f + 0.5f * ((readPhase - effectivePulseWidth) / (1.0f - effectivePulseWidth));
+
         float outputSample = 0.0f;
 
         switch (activeWaveform)

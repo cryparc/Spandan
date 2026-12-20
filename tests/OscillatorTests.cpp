@@ -77,4 +77,33 @@ void runOscillatorTests()
             SPANDAN_ASSERT(std::abs(mean) < 0.02); // Sawtooth discrete ramp has -1/N = -0.01 mean
         }
     }
+
+    const std::array<spandan::Oscillator::WaveformType, 4> waves = {
+        spandan::Oscillator::WaveformType::Sine,
+        spandan::Oscillator::WaveformType::Saw,
+        spandan::Oscillator::WaveformType::Square,
+        spandan::Oscillator::WaveformType::Triangle};
+    const std::array<float, 5> pulseWidths = {0.05f, 0.25f, 0.50f, 0.75f, 0.95f};
+    std::array<float, static_cast<size_t>(spandan::ParameterID::Count)> zeroMods{};
+
+    spandan::Oscillator osc;
+    osc.prepare(sampleRate);
+
+    for (auto wave : waves)
+    {
+        for (float pw : pulseWidths)
+        {
+            osc.reset();
+            osc.setBaseFrequency(440.0f);
+            osc.setWaveform(wave);
+            osc.setPulseWidth(pw);
+
+            for (int i = 0; i < 1000; ++i)
+            {
+                const float s = osc.processSample(0.0f, zeroMods.data());
+                SPANDAN_ASSERT(std::isfinite(s), "Oscillator produced non-finite sample under PW warp");
+                SPANDAN_ASSERT(s >= -1.0f && s <= 1.0f, "Oscillator sample out of [-1, 1] bounds under PW warp");
+            }
+        }
+    }
 }
