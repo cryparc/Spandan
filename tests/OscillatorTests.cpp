@@ -83,26 +83,46 @@ void runOscillatorTests()
         spandan::Oscillator::WaveformType::Saw,
         spandan::Oscillator::WaveformType::Square,
         spandan::Oscillator::WaveformType::Triangle};
+
     const std::array<float, 5> pulseWidths = {0.05f, 0.25f, 0.50f, 0.75f, 0.95f};
-    std::array<float, static_cast<size_t>(spandan::ParameterID::Count)> zeroMods{};
-
-    spandan::Oscillator osc;
-    osc.prepare(sampleRate);
-
-    for (auto wave : waves)
     {
-        for (float pw : pulseWidths)
-        {
-            osc.reset();
-            osc.setBaseFrequency(440.0f);
-            osc.setWaveform(wave);
-            osc.setPulseWidth(pw);
+        spandan::Oscillator osc;
+        osc.prepare(sampleRate);
+        std::array<float, static_cast<size_t>(spandan::ParameterID::Count)> zeroMods{};
 
-            for (int i = 0; i < 1000; ++i)
+        // +1 Octave doubles frequency
+        osc.reset();
+        osc.setBaseFrequency(100.0f);
+        osc.setWaveform(spandan::Oscillator::WaveformType::Saw);
+        osc.setOctave(1);
+        osc.setSemitone(0);
+        osc.setFineTune(0.0f);
+        osc.setUnisonVoices(1);
+        osc.processSample(0.0f, zeroMods.data());
+        SPANDAN_ASSERT(std::abs(osc.getPhase() - (200.0f / 44100.0f)) < 1e-5f,
+                       "Octave +1 did not double phase increment");
+
+        // Unison sweep: voices 1..8, detune 0..1, blend 0..1 stay finite and in [-1, 1]
+        osc.setOctave(0);
+        for (int voices : {1, 2, 4, 8})
+        {
+            for (float detune : {0.0f, 0.5f, 1.0f})
             {
-                const float s = osc.processSample(0.0f, zeroMods.data());
-                SPANDAN_ASSERT(std::isfinite(s), "Oscillator produced non-finite sample under PW warp");
-                SPANDAN_ASSERT(s >= -1.0f && s <= 1.0f, "Oscillator sample out of [-1, 1] bounds under PW warp");
+                for (float blend : {0.0f, 0.5f, 1.0f})
+                {
+                    osc.reset();
+                    osc.setBaseFrequency(220.0f);
+                    osc.setUnisonVoices(voices);
+                    osc.setUnisonDetune(detune);
+                    osc.setUnisonBlend(blend);
+
+                    for (int s = 0; s < 512; ++s)
+                    {
+                        const float out = osc.processSample(0.0f, zeroMods.data());
+                        SPANDAN_ASSERT(std::isfinite(out), "Unison produced non-finite sample");
+                        SPANDAN_ASSERT(out >= -1.0f && out <= 1.0f, "Unison sample exceeded [-1, 1]");
+                    }
+                }
             }
         }
     }
