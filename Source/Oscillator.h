@@ -16,6 +16,7 @@
 #include <numbers>
 #include <algorithm>
 #include "ModularCore.h"
+#include <array>
 
 namespace spandan
 {
@@ -65,6 +66,15 @@ namespace spandan
     [[nodiscard]] WaveformType getWaveform() const noexcept { return waveform; }
     [[nodiscard]] float getPhase() const noexcept { return currentPhase; }
 
+    static constexpr size_t MAX_UNISON_VOICES = 8;
+
+    void setOctave(int octaveOffset) noexcept;
+    void setSemitone(int semitoneOffset) noexcept;
+    void setFineTune(float centsOffset) noexcept;
+    void setUnisonVoices(int voices) noexcept;
+    void setUnisonDetune(float detune) noexcept;
+    void setUnisonBlend(float blend) noexcept;
+
   private:
     double currentSampleRate{44100.0};
     float baseFrequency{440.0f};
@@ -86,5 +96,14 @@ namespace spandan
       lcgstate = (lcgstate * 1664525u + 1013904223u);
       return static_cast<float>(lcgstate) * (2.0f / 4294967295.0f) - 1.0f; // Scale to [-1.0, 1.0]
     }
+
+    int octave{0};
+    int semitone{0};
+    float fineTuneCents{0.0f};
+    int unisonVoices{1};
+    float unisonDetune{0.0f};
+    float unisonBlend{1.0f};
+
+    std::array<float, MAX_UNISON_VOICES> unisonPhases{};
   };
 }
