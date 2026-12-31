@@ -19,6 +19,7 @@ namespace spandan
         ~ModuleSlotCard() override;
 
         void paint(juce::Graphics &g) override;
+        void paintOverChildren(juce::Graphics &g) override;
         void resized() override;
 
         [[nodiscard]] int getPreferredHeight() const noexcept;
@@ -35,11 +36,21 @@ namespace spandan
         size_t slotIndex{0};
         ModuleType currentType{ModuleType::Empty};
 
+        bool collapsed{false};
+
         // Header bar
         juce::Label slotTitleLabel;
         juce::TextButton moduleSelectButton{"+ MODULE"};
-        juce::ToggleButton bypassButton{"BYPASS"};
-        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAttachment;
+        juce::TextButton collapseButton{"-"};
+        juce::TextButton bypassButton{"I/O"};
+        juce::TextButton removeButton{"X"};
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>
+            bypassAttachment;
+
+        // Mix controls
+        juce::Slider mixSlider;
+        juce::Label mixLabel;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> mixAttachment;
 
         // Empty state add button
         juce::TextButton emptyAddButton{"+ Add Module"};

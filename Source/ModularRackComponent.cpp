@@ -8,6 +8,8 @@ namespace spandan
         constexpr int EMPTY_CARD_HEIGHT = 64;
         constexpr int ACTIVE_CARD_HEIGHT = 136;
         constexpr int CARD_GAP = 8;
+        constexpr int COLLAPSED_CARD_HEIGHT = 44;
+        constexpr int RIGHT_RAIL_WIDTH = 40;
     }
 
     ModuleSlotCard::ModuleSlotCard(juce::AudioProcessorValueTreeState &apvtsRef, size_t index)
@@ -27,9 +29,54 @@ namespace spandan
 
         addAndMakeVisible(moduleSelectButton);
 
-        bypassButton.setColour(juce::ToggleButton::textColourId, juce::Colour(0xff8b4513));
-        bypassButton.setColour(juce::ToggleButton::tickColourId, juce::Colour(0xffb8860b));
-        addAndMakeVisible(bypassButton);
+        // Expand / Collapse
+        collapseButton.setTooltip("Collapse Module");
+        collapseButton.onClick = [this]()
+        {
+            collapsed = !collapsed;
+            collapseButton.setButtonText(collapsed ? "+" : "-");
+            collapseButton.setTooltip(collapsed ? "Expand Module" : "Collapse Module");
+            rebuildModuleControls();
+
+            if (auto *rack = findParentComponentOfClass<ModularRackComponent>())
+                rack->resized();
+        };
+        addChildComponent(collapseButton);
+
+        // Bypass
+        bypassButton.setClickingTogglesState(true);
+        bypassButton.setTooltip("Bypass Module");
+        bypassButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xffb8860b));
+        bypassButton.onClick = [this]()
+        { repaint(); };
+        addChildComponent(bypassButton);
+
+        bypassAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+            apvts, bypassParamId, bypassButton);
+
+        // Remove
+        removeButton.setTooltip("Remove Module");
+        removeButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0x22c0392b));
+        removeButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffb03a2e));
+        removeButton.onClick = [this]()
+        {
+            ModularBrowserComponent::assignModuleType(apvts, slotIndex, ModuleType::Empty);
+        };
+        addChildComponent(removeButton);
+
+        // Mix Knob
+        configureRotarySlider(mixSlider, mixLabel, "MIX");
+        mixSlider.setDoubleClickReturnValue(true, 1.0);
+        mixSlider.setTooltip("Dry / Wet Mix (0% - 100%)");
+        mixSlider.textFromValueFunction = [](double v)
+        {
+            return juce::String(juce::roundToInt(v * 100.0)) + "%";
+        };
+
+        mixSlider.valueFromTextFunction = [](const juce::String &text)
+        {
+            return text.trimCharactersAtEnd("% ").getDoubleValue() / 100.0;
+        };
 
         bypassAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
             apvts, bypassParamId, bypassButton);
@@ -106,7 +153,10 @@ namespace spandan
 
     int ModuleSlotCard::getPreferredHeight() const noexcept
     {
-        return (currentType == ModuleType::Empty) ? EMPTY_CARD_HEIGHT : ACTIVE_CARD_HEIGHT;
+        if (currentType == ModuleType::Empty)
+            return EMPTY_CARD_HEIGHT;
+
+        return collapsed ? COLLAPSED_CARD_HEIGHT : ACTIVE_CARD_HEIGHT;
     }
 
     void ModuleSlotCard::rebuildModuleControls()
@@ -115,16 +165,18 @@ namespace spandan
             apvts.getRawParameterValue("slot_" + juce::String(slotIndex) + "_type")->load());
         currentType = static_cast<ModuleType>(std::clamp(typeIndex, 0, 3));
 
+        mixAttachment.reset();
         comboAttachment.reset();
         for (auto &attachment : sliderAttachments)
             attachment.reset();
 
         for (auto *comp : std::initializer_list<juce::Component *>{
-                 &emptyAddButton, &waveformComboBox, &octaveSlider, &detuneSlider, &pulseWidthSlider,
-                 &octaveLabel, &detuneLabel, &pulseWidthLabel, &filterTypeComboBox,
-                 &cutoffSlider, &resonanceSlider, &cutoffLabel, &resonanceLabel,
-                 &attackSlider, &decaySlider, &sustainSlider, &releaseSlider,
-                 &attackLabel, &decayLabel, &sustainLabel, &releaseLabel})
+                 &emptyAddButton, &collapseButton, &bypassButton, &removeButton,
+                 &mixSlider, &mixLabel, &waveformComboBox, &octaveSlider,
+                 &detuneSlider, &pulseWidthSlider, &octaveLabel, &detuneLabel,
+                 &pulseWidthLabel, &filterTypeComboBox, &cutoffSlider, &resonanceSlider,
+                 &cutoffLabel, &resonanceLabel, &attackSlider, &decaySlider, &sustainSlider,
+                 &releaseSlider, &attackLabel, &decayLabel, &sustainLabel, &releaseLabel})
         {
             comp->setVisible(false);
         }
@@ -144,9 +196,31 @@ namespace spandan
         if (currentType == ModuleType::Empty)
         {
             emptyAddButton.setVisible(true);
+            resized();
+            repaint();
+            return;
         }
 
-        else if (currentType == ModuleType::Oscillator)
+        // If Active always shows utilities
+        collapseButton.setVisible(true);
+        bypassButton.setVisible(true);
+        removeButton.setVisible(true);
+
+        // If Collapsed Everything hidden
+        if (collapsed)
+        {
+            resized();
+            repaint();
+            return;
+        }
+
+        // If expanded shows all individual controls
+        mixSlider.setVisible(true);
+        mixLabel.setVisible(true);
+        mixAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
+            apvts, getParamId(ParameterID::Mix), mixSlider);
+
+        if (currentType == ModuleType::Oscillator)
         {
             waveformComboBox.setVisible(true);
             octaveSlider.setVisible(true);
@@ -222,49 +296,99 @@ namespace spandan
         g.setColour(juce::Colour(0xeeffffff));
         g.fillRoundedRectangle(bounds, 6.0f);
 
+        if (currentType == ModuleType::Empty || !collapsed)
+        {
+            // Header Bar + Gold Separator (only when it is expanded or empty)
+            juce::Path headerBar;
+            headerBar.addRoundedRectangle(bounds.getX(), bounds.getY(), bounds.getWidth(),
+                                          static_cast<float>(HEADER_HEIGHT), 6.0f, 6.0f, true, true, false, false);
+            g.setColour(juce::Colour(0x182e8b57));
+            g.fillPath(headerBar);
+
+            g.setColour(juce::Colour(0xffb8860b));
+            g.drawHorizontalLine(HEADER_HEIGHT, bounds.getX(), bounds.getRight());
+        }
+
+        else
+        {
+            // Collapsed 44 px bar subtle tint no horizontal cut line
+            g.setColour(juce::Colour(0x182e8b57));
+            g.fillRoundedRectangle(bounds, 6.0f);
+        }
+
         g.setColour(juce::Colour(0xff2e8b57));
         g.drawRoundedRectangle(bounds, 6.0f, 1.5f);
+    }
 
-        // Header Bar
-        juce::Path headerBar;
-        headerBar.addRoundedRectangle(bounds.getX(), bounds.getY(), bounds.getWidth(),
-                                      static_cast<float>(HEADER_HEIGHT), 6.0f, 6.0f, true, true, false, false);
-        g.setColour(juce::Colour(0x182e8b57));
-        g.fillPath(headerBar);
+    void ModuleSlotCard::paintOverChildren(juce::Graphics &g)
+    {
+        if (currentType != ModuleType::Empty && bypassButton.getToggleState())
+        {
+            auto dimBounds = getLocalBounds().toFloat().reduced(2.0f);
+            if (!collapsed)
+                dimBounds.removeFromRight(static_cast<float>(RIGHT_RAIL_WIDTH));
+            else
+                dimBounds.removeFromRight(94.0f);
 
-        g.setColour(juce::Colour(0xffb8860b));
-        g.drawHorizontalLine(HEADER_HEIGHT, bounds.getX(), bounds.getRight());
+            g.setColour(juce::Colour(0x99f0fdf4));
+            g.fillRoundedRectangle(dimBounds, 6.0f);
+        }
     }
 
     void ModuleSlotCard::resized()
     {
         auto area = getLocalBounds();
-        auto header = area.removeFromTop(HEADER_HEIGHT).reduced(6, 4);
 
-        bypassButton.setBounds(header.removeFromRight(80));
-        header.removeFromRight(6);
+        if (currentType == ModuleType::Empty)
+        {
+            auto header = area.removeFromTop(HEADER_HEIGHT).reduced(6, 4);
+            moduleSelectButton.setBounds(header.removeFromRight(96));
+            slotTitleLabel.setBounds(header);
+            auto body = area.reduced(10, 6);
+            emptyAddButton.setBounds(body.withSizeKeepingCentre(140, 24));
+            return;
+        }
+
+        if (collapsed)
+        {
+            auto strip = area.reduced(6, 10);
+            removeButton.setBounds(strip.removeFromRight(26));
+            strip.removeFromRight(4);
+            bypassButton.setBounds(strip.removeFromRight(30));
+            strip.removeFromRight(4);
+            collapseButton.setBounds(strip.removeFromRight(26));
+            strip.removeFromRight(6);
+            moduleSelectButton.setBounds(strip.removeFromRight(88));
+            slotTitleLabel.setBounds(strip);
+            return;
+        }
+
+        auto rightRail = area.removeFromRight(RIGHT_RAIL_WIDTH).reduced(6, 6);
+        collapseButton.setBounds(rightRail.removeFromTop(24));
+        rightRail.removeFromTop(6);
+        bypassButton.setBounds(rightRail.removeFromTop(24));
+        removeButton.setBounds(rightRail.removeFromBottom(24));
+
+        auto header = area.removeFromTop(HEADER_HEIGHT).reduced(6, 4);
         moduleSelectButton.setBounds(header.removeFromRight(96));
         slotTitleLabel.setBounds(header);
 
         auto body = area.reduced(10, 6);
 
-        if (currentType == ModuleType::Empty)
+        auto layoutKnob = [](juce::Rectangle<int> cell, juce::Slider &slider, juce::Label &label)
         {
-            emptyAddButton.setBounds(body.withSizeKeepingCentre(140, 24));
-            return;
-        }
+            label.setBounds(cell.removeFromBottom(14));
+            slider.setBounds(cell);
+        };
+
+        layoutKnob(body.removeFromRight(68), mixSlider, mixLabel);
 
         if (currentType == ModuleType::Oscillator)
         {
-            auto left = body.removeFromLeft(130);
-            waveformComboBox.setBounds(left.withSizeKeepingCentre(120, 26));
+            auto left = body.removeFromLeft(120);
+            waveformComboBox.setBounds(left.withSizeKeepingCentre(112, 26));
 
             const int knobWidth = body.getWidth() / 3;
-            auto layoutKnob = [](juce::Rectangle<int> cell, juce::Slider &slider, juce::Label &label)
-            {
-                label.setBounds(cell.removeFromBottom(14));
-                slider.setBounds(cell);
-            };
 
             layoutKnob(body.removeFromLeft(knobWidth), octaveSlider, octaveLabel);
             layoutKnob(body.removeFromLeft(knobWidth), detuneSlider, detuneLabel);
@@ -273,15 +397,10 @@ namespace spandan
 
         else if (currentType == ModuleType::Filter)
         {
-            auto left = body.removeFromLeft(140);
-            filterTypeComboBox.setBounds(left.withSizeKeepingCentre(130, 26));
+            auto left = body.removeFromLeft(130);
+            filterTypeComboBox.setBounds(left.withSizeKeepingCentre(122, 26));
 
             const int knobWidth = body.getWidth() / 2;
-            auto layoutKnob = [](juce::Rectangle<int> cell, juce::Slider &slider, juce::Label &label)
-            {
-                label.setBounds(cell.removeFromBottom(14));
-                slider.setBounds(cell);
-            };
 
             layoutKnob(body.removeFromLeft(knobWidth), cutoffSlider, cutoffLabel);
             layoutKnob(body, resonanceSlider, resonanceLabel);
@@ -290,11 +409,6 @@ namespace spandan
         else if (currentType == ModuleType::ADSR)
         {
             const int knobWidth = body.getWidth() / 4;
-            auto layoutKnob = [](juce::Rectangle<int> cell, juce::Slider &slider, juce::Label &label)
-            {
-                label.setBounds(cell.removeFromBottom(14));
-                slider.setBounds(cell);
-            };
 
             layoutKnob(body.removeFromLeft(knobWidth), attackSlider, attackLabel);
             layoutKnob(body.removeFromLeft(knobWidth), decaySlider, decayLabel);
@@ -339,5 +453,4 @@ namespace spandan
 
         rackContainer.setSize(cardWidth + 12, yOffset);
     }
-
 }
