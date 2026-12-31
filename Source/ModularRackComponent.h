@@ -29,46 +29,44 @@ namespace spandan
         void handleAsyncUpdate() override;
 
         void rebuildModuleControls();
+        void updateWaveformContext();
         void configureRotarySlider(juce::Slider &slider, juce::Label &label, const juce::String &text);
+        void configureStepperSlider(juce::Slider &slider, juce::Label &label, const juce::String &text, double defaultVal);
+        void configureHorizontalSlider(juce::Slider &slider, juce::Label &label, const juce::String &text, double defaultVal);
+        void paintOscillatorVisualizer(juce::Graphics &g, juce::Rectangle<int> bounds) const;
         juce::String getParamId(ParameterID parameterId) const;
 
         juce::AudioProcessorValueTreeState &apvts;
         size_t slotIndex{0};
         ModuleType currentType{ModuleType::Empty};
-
         bool collapsed{false};
 
-        // Header bar
+        // Header bar & Right-rail utilities (Col 4)
         juce::Label slotTitleLabel;
-        juce::TextButton moduleSelectButton{"+ MODULE"};
         juce::TextButton collapseButton{"-"};
-        juce::TextButton bypassButton{"I/O"};
+        juce::TextButton bypassButton{"ON"};
         juce::TextButton removeButton{"X"};
-        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>
-            bypassAttachment;
-
-        // Mix controls
-        juce::Slider mixSlider;
-        juce::Label mixLabel;
-        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> mixAttachment;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAttachment;
 
         // Empty state add button
         juce::TextButton emptyAddButton{"+ Add Module"};
 
-        // Oscillator controls
+        // Base Mix knob (used by Filter / ADSR)
+        juce::Slider mixSlider;
+        juce::Label mixLabel;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> mixAttachment;
+
+        // Oscillator controls (Col 1 & Col 2)
         juce::ComboBox waveformComboBox;
-        juce::Slider octaveSlider;
-        juce::Slider detuneSlider;
-        juce::Slider pulseWidthSlider;
         juce::Slider volumeSlider;
         juce::Slider unisonBlendSlider;
-        juce::Slider semitoneSlider;
-        juce::Slider fineTuneSlider;
-        juce::Slider unisonVoicesSlider;
+        juce::Slider octaveSlider;
+        juce::Slider fineTuneSlider; // Cents
+        juce::Slider detuneSlider;   // Unipolar 0% - 100%
+        juce::Slider pulseWidthSlider;
+        juce::Label volumeLabel, unisonBlendLabel, octaveLabel, fineTuneLabel, detuneLabel, pulseWidthLabel;
 
-        juce::Label volumeLabel, octaveLabel, semitoneLabel, fineTuneLabel;
-        juce::Label unisonVoicesLabel, detuneLabel, unisonBlendLabel, pulseWidthLabel;
-
+        // Col 3 reserved bounds for live waveform visualizer
         juce::Rectangle<int> visualizerBounds;
 
         // Filter controls
@@ -86,13 +84,12 @@ namespace spandan
 
         // APVTS attachments
         std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> comboAttachment;
-        std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 8> sliderAttachments;
-
-        void paintOscillatorVisualizer(juce::Graphics &g, juce::Rectangle<int> bounds) const;
+        std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 6> sliderAttachments;
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ModuleSlotCard)
     };
 
+    //==============================================================================
     class ModularRackComponent : public juce::Component
     {
     public:
@@ -110,4 +107,4 @@ namespace spandan
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ModularRackComponent)
     };
 
-}
+} // namespace spandan
