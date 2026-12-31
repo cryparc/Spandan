@@ -1,16 +1,21 @@
 #include "ModularRackComponent.h"
 
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
 namespace spandan
 {
     namespace
     {
-        constexpr int HEADER_HEIGHT = 32;
-        constexpr int EMPTY_CARD_HEIGHT = 64;
-        constexpr int ACTIVE_CARD_HEIGHT = 136;
+        constexpr int HEADER_HEIGHT = 30;
+        constexpr int EMPTY_CARD_HEIGHT = 60;
+        constexpr int COLLAPSED_CARD_HEIGHT = 40;
+        constexpr int OSC_CARD_HEIGHT = 236;
+        constexpr int ACTIVE_CARD_HEIGHT = 148;
+        constexpr int RIGHT_RAIL_WIDTH = 36;
         constexpr int CARD_GAP = 8;
-        constexpr int COLLAPSED_CARD_HEIGHT = 44;
-        constexpr int RIGHT_RAIL_WIDTH = 40;
-    }
+    } // namespace
 
     ModuleSlotCard::ModuleSlotCard(juce::AudioProcessorValueTreeState &apvtsRef, size_t index)
         : apvts(apvtsRef), slotIndex(index)
@@ -22,15 +27,10 @@ namespace spandan
         slotTitleLabel.setColour(juce::Label::textColourId, juce::Colour(0xff1e5631));
         addAndMakeVisible(slotTitleLabel);
 
-        moduleSelectButton.onClick = [this]()
-        {
-            ModularBrowserComponent::showModuleMenu(&moduleSelectButton, apvts, slotIndex);
-        };
-
-        addAndMakeVisible(moduleSelectButton);
-
-        // Expand / Collapse
+        // Expand / Collapse (-) / (+)
         collapseButton.setTooltip("Collapse Module");
+        collapseButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xffe2f5e8));
+        collapseButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xff1e5631));
         collapseButton.onClick = [this]()
         {
             collapsed = !collapsed;
@@ -43,20 +43,28 @@ namespace spandan
         };
         addChildComponent(collapseButton);
 
-        // Bypass
+        // Power ON/OFF
         bypassButton.setClickingTogglesState(true);
-        bypassButton.setTooltip("Bypass Module");
-        bypassButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xffb8860b));
+        bypassButton.setTooltip("Toggle Module Power (ON / OFF)");
+        bypassButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff2e8b57));
+        bypassButton.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
+        bypassButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff9ca3af));
+        bypassButton.setColour(juce::TextButton::textColourOnId, juce::Colour(0xff374151));
         bypassButton.onClick = [this]()
-        { repaint(); };
+        {
+            bypassButton.setButtonText(bypassButton.getToggleState() ? "OFF" : "ON");
+            repaint();
+        };
         addChildComponent(bypassButton);
 
         bypassAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
             apvts, bypassParamId, bypassButton);
+        bypassButton.setButtonText(bypassButton.getToggleState() ? "OFF" : "ON");
 
-        // Remove
+        // Remove [X]
         removeButton.setTooltip("Remove Module");
-        removeButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0x22c0392b));
+        removeButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0x18c0392b));
+        removeButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0x44e74c3c));
         removeButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffb03a2e));
         removeButton.onClick = [this]()
         {
@@ -64,113 +72,117 @@ namespace spandan
         };
         addChildComponent(removeButton);
 
-        // Mix Knob
-        configureRotarySlider(mixSlider, mixLabel, "MIX");
+        emptyAddButton.onClick = [this]()
+        {
+            ModularBrowserComponent::showModuleMenu(&emptyAddButton, apvts, slotIndex);
+        };
+        addChildComponent(emptyAddButton);
+
+        // Mix knob (used by Filter / ADSR)
+        configureRotarySlider(mixSlider, mixLabel, "Mix");
         mixSlider.setDoubleClickReturnValue(true, 1.0);
         mixSlider.setTooltip("Dry / Wet Mix (0% - 100%)");
         mixSlider.textFromValueFunction = [](double v)
         {
             return juce::String(juce::roundToInt(v * 100.0)) + "%";
         };
-
         mixSlider.valueFromTextFunction = [](const juce::String &text)
         {
             return text.trimCharactersAtEnd("% ").getDoubleValue() / 100.0;
         };
 
-        // Empty button
-        emptyAddButton.onClick = [this]()
+        // Signal, Volume, and Unison Blend
+        waveformComboBox.addItemList({"Sine", "Saw", "Square/Pulse", "Triangle", "Noise"}, 1);
+        waveformComboBox.onChange = [this]()
         {
-            ModularBrowserComponent::showModuleMenu(&emptyAddButton, apvts, slotIndex);
+            updateWaveformContext();
+            if (currentType == ModuleType::Oscillator && !collapsed && !visualizerBounds.isEmpty())
+                repaint(visualizerBounds);
         };
-
-        addChildComponent(emptyAddButton);
-
-        // waveformCombobox + filterTypeComboBox
-        waveformComboBox.addItemList({"Sine", "Saw", "Square", "Triangle", "Pulse"}, 1);
         addChildComponent(waveformComboBox);
 
+        configureRotarySlider(volumeSlider, volumeLabel, "Volume");
+        volumeSlider.setDoubleClickReturnValue(true, 0.5);
+        volumeSlider.textFromValueFunction = [](double v)
+        {
+            return juce::String(juce::roundToInt(v * 100.0)) + "%";
+        };
+        volumeSlider.valueFromTextFunction = [](const juce::String &text)
+        {
+            return text.trimCharactersAtEnd("% ").getDoubleValue() / 100.0;
+        };
+
+        configureRotarySlider(unisonBlendSlider, unisonBlendLabel, "Blend");
+        unisonBlendSlider.setDoubleClickReturnValue(true, 1.0);
+        unisonBlendSlider.setTooltip("Unison Side-Voice Blend (0% - 100%)");
+        unisonBlendSlider.textFromValueFunction = [](double v)
+        {
+            return juce::String(juce::roundToInt(v * 100.0)) + "%";
+        };
+        unisonBlendSlider.valueFromTextFunction = [](const juce::String &text)
+        {
+            return text.trimCharactersAtEnd("% ").getDoubleValue() / 100.0;
+        };
+
+        // Vertical Stack (Octave, Cents, Detune %, Pulse Width)
+        configureStepperSlider(octaveSlider, octaveLabel, "Octave", 0.0);
+        octaveSlider.textFromValueFunction = [](double v)
+        {
+            const int oct = juce::roundToInt(v);
+            return (oct > 0 ? "+" : "") + juce::String(oct) + " oct";
+        };
+
+        configureStepperSlider(fineTuneSlider, fineTuneLabel, "Cents", 0.0);
+        fineTuneSlider.textFromValueFunction = [](double v)
+        {
+            const int ct = juce::roundToInt(v);
+            return (ct > 0 ? "+" : "") + juce::String(ct) + " ct";
+        };
+
+        configureHorizontalSlider(detuneSlider, detuneLabel, "Detune %", 0.0);
+        detuneSlider.textFromValueFunction = [](double v)
+        {
+            return juce::String(juce::roundToInt(v * 100.0)) + "%";
+        };
+        detuneSlider.valueFromTextFunction = [](const juce::String &text)
+        {
+            return text.trimCharactersAtEnd("% ").getDoubleValue() / 100.0;
+        };
+
+        configureHorizontalSlider(pulseWidthSlider, pulseWidthLabel, "Pulse Width", 0.5);
+
+        // Filter & ADSR controls
         filterTypeComboBox.addItemList({"Low-Pass", "High-Pass", "Band-Pass", "Notch"}, 1);
         addChildComponent(filterTypeComboBox);
 
-        // configureNumeric Pitch box
-        auto configureNumericBox = [this](juce::Slider &slider, juce::Label &label, const juce::String &text, double defaultVal, const juce::String &suffix = {})
-        {
-            slider.setSliderStyle(juce::Slider::LinearBarVertical);
-            slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 48, 18);
-            slider.setDoubleClickReturnValue(true, defaultVal);
+        configureRotarySlider(cutoffSlider, cutoffLabel, "Cutoff");
+        configureRotarySlider(resonanceSlider, resonanceLabel, "Resonance");
 
-            if (suffix.isNotEmpty())
-                slider.setTextValueSuffix(suffix);
+        configureRotarySlider(attackSlider, attackLabel, "Attack");
+        configureRotarySlider(decaySlider, decayLabel, "Decay");
+        configureRotarySlider(sustainSlider, sustainLabel, "Sustain");
+        configureRotarySlider(releaseSlider, releaseLabel, "Release");
 
-            slider.setColour(juce::Slider::textBoxTextColourId, juce::Colour(0xff1e5631));
-            slider.setColour(juce::Slider::textBoxBackgroundColourId, juce::Colour(0xffe2f5e8));
-            slider.setColour(juce::Slider::textBoxOutlineColourId, juce::Colour(0x662e8b57));
-            addChildComponent(slider);
-
-            label.setText(text, juce::dontSendNotification);
-            label.setFont(juce::FontOptions(9.5f, juce::Font::bold));
-            label.setColour(juce::Label::textColourId, juce::Colour(0xff8b4513));
-            label.setJustificationType(juce::Justification::centred);
-            addChildComponent(label);
-        };
-
-        // volume
-        configureRotarySlider(volumeSlider, volumeLabel, "VOL");
-        volumeSlider.setDoubleClickReturnValue(true, 0.5);
-        volumeSlider.textFromValueFunction = [](double v)
-        { return juce::String(juce::roundToInt(v * 100.0)) + "%"; };
-
-        // serum type pitch system
-        configureNumericBox(octaveSlider, octaveLabel, "OCT", 0.0);
-        configureNumericBox(semitoneSlider, semitoneLabel, "SEMI", 0.0);
-        configureNumericBox(fineTuneSlider, fineTuneLabel, "FINE", 0.0, " ct");
-
-        // unison control
-        configureNumericBox(unisonVoicesSlider, unisonVoicesLabel, "UNISON", 1.0);
-
-        configureRotarySlider(detuneSlider, detuneLabel, "DETUNE");
-        detuneSlider.setDoubleClickReturnValue(true, 0.0);
-
-        configureRotarySlider(unisonBlendSlider, unisonBlendLabel, "BLEND");
-        unisonBlendSlider.setDoubleClickReturnValue(true, 1.0);
-        unisonBlendSlider.textFromValueFunction = [](double v)
-        { return juce::String(juce::roundToInt(v * 100.0)) + "%"; };
-
-        // pulse width
-        configureRotarySlider(pulseWidthSlider, pulseWidthLabel, "PW");
-        pulseWidthSlider.setDoubleClickReturnValue(true, 0.5);
-
-        // Filter + ADSR
-        configureRotarySlider(cutoffSlider, cutoffLabel, "CUTOFF");
-        configureRotarySlider(resonanceSlider, resonanceLabel, "RESONANCE");
-
-        configureRotarySlider(attackSlider, attackLabel, "ATTACK");
-        configureRotarySlider(decaySlider, decayLabel, "DECAY");
-        configureRotarySlider(sustainSlider, sustainLabel, "SUSTAIN");
-        configureRotarySlider(releaseSlider, releaseLabel, "RELEASE");
-
+        // Repaint visualizer on Oscillator parameter changes
         auto repaintVisualizer = [this]()
         {
             if (currentType == ModuleType::Oscillator && !collapsed && !visualizerBounds.isEmpty())
                 repaint(visualizerBounds);
         };
-
-        waveformComboBox.onChange = repaintVisualizer;
         volumeSlider.onValueChange = repaintVisualizer;
-        mixSlider.onValueChange = repaintVisualizer;
-        pulseWidthSlider.onValueChange = repaintVisualizer;
-        unisonVoicesSlider.onValueChange = repaintVisualizer;
-        detuneSlider.onValueChange = repaintVisualizer;
         unisonBlendSlider.onValueChange = repaintVisualizer;
+        detuneSlider.onValueChange = repaintVisualizer;
+        pulseWidthSlider.onValueChange = repaintVisualizer;
 
         apvts.addParameterListener(typeParamId, this);
+        apvts.addParameterListener(bypassParamId, this);
         rebuildModuleControls();
     }
 
     ModuleSlotCard::~ModuleSlotCard()
     {
         apvts.removeParameterListener("slot_" + juce::String(slotIndex) + "_type", this);
+        apvts.removeParameterListener("slot_" + juce::String(slotIndex) + "_bypass", this);
         cancelPendingUpdate();
     }
 
@@ -191,6 +203,126 @@ namespace spandan
         slider.setColour(juce::Slider::textBoxOutlineColourId, juce::Colour(0x662e8b57));
     }
 
+    void ModuleSlotCard::configureStepperSlider(juce::Slider &slider, juce::Label &label,
+                                                const juce::String &text, double defaultVal)
+    {
+        slider.setSliderStyle(juce::Slider::IncDecButtons);
+        slider.setIncDecButtonsMode(juce::Slider::incDecButtonsDraggable_Vertical);
+        slider.setTextBoxStyle(juce::Slider::TextBoxLeft, false, 64, 22);
+        slider.setDoubleClickReturnValue(true, defaultVal);
+        slider.setColour(juce::Slider::textBoxTextColourId, juce::Colour(0xff1e5631));
+        slider.setColour(juce::Slider::textBoxBackgroundColourId, juce::Colour(0xffe2f5e8));
+        slider.setColour(juce::Slider::textBoxOutlineColourId, juce::Colour(0x882e8b57));
+        addChildComponent(slider);
+
+        label.setText(text, juce::dontSendNotification);
+        label.setFont(juce::FontOptions(10.5f, juce::Font::bold));
+        label.setColour(juce::Label::textColourId, juce::Colour(0xff8b4513));
+        label.setJustificationType(juce::Justification::centredLeft);
+        addChildComponent(label);
+    }
+
+    void ModuleSlotCard::configureHorizontalSlider(juce::Slider &slider, juce::Label &label,
+                                                   const juce::String &text, double defaultVal)
+    {
+        slider.setSliderStyle(juce::Slider::LinearHorizontal);
+        slider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 48, 20);
+        slider.setDoubleClickReturnValue(true, defaultVal);
+        slider.setColour(juce::Slider::trackColourId, juce::Colour(0xff2e8b57));
+        slider.setColour(juce::Slider::backgroundColourId, juce::Colour(0xffd7efe0));
+        slider.setColour(juce::Slider::thumbColourId, juce::Colour(0xffb8860b));
+        slider.setColour(juce::Slider::textBoxTextColourId, juce::Colour(0xff1e5631));
+        slider.setColour(juce::Slider::textBoxBackgroundColourId, juce::Colour(0xffe2f5e8));
+        slider.setColour(juce::Slider::textBoxOutlineColourId, juce::Colour(0x882e8b57));
+        addChildComponent(slider);
+
+        label.setText(text, juce::dontSendNotification);
+        label.setFont(juce::FontOptions(10.5f, juce::Font::bold));
+        label.setColour(juce::Label::textColourId, juce::Colour(0xff8b4513));
+        label.setJustificationType(juce::Justification::centredLeft);
+        addChildComponent(label);
+    }
+
+    void ModuleSlotCard::updateWaveformContext()
+    {
+        const int waveIdx = juce::roundToInt(
+            apvts.getRawParameterValue(getParamId(ParameterID::Waveform))->load());
+
+        const bool isNoise = (waveIdx == 4);
+        const bool pwApplicable = (waveIdx != 0 && !isNoise);
+        const bool pitchedApplicable = !isNoise;
+
+        // Pulse Width: disabled & "N/A" on Sine (0) and Noise (4)
+        pulseWidthSlider.setEnabled(pwApplicable);
+        pulseWidthSlider.setAlpha(pwApplicable ? 1.0f : 0.45f);
+        pulseWidthLabel.setAlpha(pwApplicable ? 1.0f : 0.55f);
+
+        if (pwApplicable)
+        {
+            pulseWidthSlider.textFromValueFunction = [](double v)
+            {
+                return juce::String(v, 2);
+            };
+        }
+        else
+        {
+            pulseWidthSlider.textFromValueFunction = [](double)
+            {
+                return juce::String("N/A");
+            };
+        }
+        pulseWidthSlider.updateText();
+
+        // Pitch & Unison controls: disabled & "N/A" on Noise (4)
+        const float sliderAlpha = pitchedApplicable ? 1.0f : 0.45f;
+        const float labelAlpha = pitchedApplicable ? 1.0f : 0.55f;
+
+        for (auto *s : {&octaveSlider, &fineTuneSlider, &detuneSlider, &unisonBlendSlider})
+        {
+            s->setEnabled(pitchedApplicable);
+            s->setAlpha(sliderAlpha);
+        }
+
+        for (auto *l : {&octaveLabel, &fineTuneLabel, &detuneLabel, &unisonBlendLabel})
+            l->setAlpha(labelAlpha);
+
+        if (pitchedApplicable)
+        {
+            octaveSlider.textFromValueFunction = [](double v)
+            {
+                const int oct = juce::roundToInt(v);
+                return (oct > 0 ? "+" : "") + juce::String(oct) + " oct";
+            };
+            fineTuneSlider.textFromValueFunction = [](double v)
+            {
+                const int ct = juce::roundToInt(v);
+                return (ct > 0 ? "+" : "") + juce::String(ct) + " ct";
+            };
+            detuneSlider.textFromValueFunction = [](double v)
+            {
+                return juce::String(juce::roundToInt(v * 100.0)) + "%";
+            };
+            unisonBlendSlider.textFromValueFunction = [](double v)
+            {
+                return juce::String(juce::roundToInt(v * 100.0)) + "%";
+            };
+        }
+        else
+        {
+            auto naFormatter = [](double)
+            { return juce::String("N/A"); };
+            octaveSlider.textFromValueFunction = naFormatter;
+            fineTuneSlider.textFromValueFunction = naFormatter;
+            detuneSlider.textFromValueFunction = naFormatter;
+            unisonBlendSlider.textFromValueFunction = naFormatter;
+        }
+
+        octaveSlider.updateText();
+        fineTuneSlider.updateText();
+        detuneSlider.updateText();
+        unisonBlendSlider.updateText();
+    }
+
     juce::String ModuleSlotCard::getParamId(ParameterID parameterId) const
     {
         return "slot_" + juce::String(slotIndex) + "_param_" + juce::String(static_cast<int>(parameterId));
@@ -209,9 +341,6 @@ namespace spandan
             rack->resized();
     }
 
-    // height for Oscillator cards
-    constexpr int OSC_CARD_HEIGHT = 224;
-
     int ModuleSlotCard::getPreferredHeight() const noexcept
     {
         if (currentType == ModuleType::Empty)
@@ -225,40 +354,68 @@ namespace spandan
 
     void ModuleSlotCard::rebuildModuleControls()
     {
-        const int typeIndex = static_cast<int>(
+        const int typeIndex = juce::roundToInt(
             apvts.getRawParameterValue("slot_" + juce::String(slotIndex) + "_type")->load());
         currentType = static_cast<ModuleType>(std::clamp(typeIndex, 0, 3));
 
-        mixAttachment.reset();
         comboAttachment.reset();
+        mixAttachment.reset();
         for (auto &attachment : sliderAttachments)
             attachment.reset();
 
         for (auto *comp : std::initializer_list<juce::Component *>{
                  &emptyAddButton, &collapseButton, &bypassButton, &removeButton,
-                 &mixSlider, &mixLabel, &waveformComboBox, &octaveSlider,
-                 &detuneSlider, &pulseWidthSlider, &octaveLabel, &detuneLabel,
-                 &pulseWidthLabel, &filterTypeComboBox, &cutoffSlider, &resonanceSlider,
-                 &cutoffLabel, &resonanceLabel, &attackSlider, &decaySlider, &sustainSlider,
-                 &releaseSlider, &attackLabel, &decayLabel, &sustainLabel, &releaseLabel})
+                 &mixSlider, &mixLabel,
+                 &waveformComboBox, &volumeSlider, &volumeLabel,
+                 &unisonBlendSlider, &unisonBlendLabel,
+                 &octaveSlider, &octaveLabel, &fineTuneSlider, &fineTuneLabel,
+                 &detuneSlider, &detuneLabel, &pulseWidthSlider, &pulseWidthLabel,
+                 &filterTypeComboBox, &cutoffSlider, &resonanceSlider, &cutoffLabel, &resonanceLabel,
+                 &attackSlider, &decaySlider, &sustainSlider, &releaseSlider,
+                 &attackLabel, &decayLabel, &sustainLabel, &releaseLabel})
         {
             comp->setVisible(false);
         }
 
         juce::String moduleName = "EMPTY";
+        if (currentType == ModuleType::Oscillator)
+            moduleName = "OSC";
+        else if (currentType == ModuleType::Filter)
+            moduleName = "SVF FILTER";
+        else if (currentType == ModuleType::ADSR)
+            moduleName = "ADSR ENVELOPE";
+
+        slotTitleLabel.setText("SLOT " + juce::String(slotIndex + 1) + "  |  " + moduleName,
+                               juce::dontSendNotification);
+
+        bypassButton.setButtonText(bypassButton.getToggleState() ? "OFF" : "ON");
+
+        if (currentType == ModuleType::Empty)
+        {
+            emptyAddButton.setVisible(true);
+            resized();
+            repaint();
+            return;
+        }
+
+        collapseButton.setVisible(true);
+        bypassButton.setVisible(true);
+        removeButton.setVisible(true);
+
+        if (collapsed)
+        {
+            resized();
+            repaint();
+            return;
+        }
 
         if (currentType == ModuleType::Oscillator)
         {
             for (auto *comp : std::initializer_list<juce::Component *>{
-                     &waveformComboBox,
-                     &volumeSlider, &volumeLabel,
-                     &octaveSlider, &octaveLabel,
-                     &semitoneSlider, &semitoneLabel,
-                     &fineTuneSlider, &fineTuneLabel,
-                     &unisonVoicesSlider, &unisonVoicesLabel,
-                     &detuneSlider, &detuneLabel,
+                     &waveformComboBox, &volumeSlider, &volumeLabel,
                      &unisonBlendSlider, &unisonBlendLabel,
-                     &pulseWidthSlider, &pulseWidthLabel})
+                     &octaveSlider, &octaveLabel, &fineTuneSlider, &fineTuneLabel,
+                     &detuneSlider, &detuneLabel, &pulseWidthSlider, &pulseWidthLabel})
             {
                 comp->setVisible(true);
             }
@@ -273,86 +430,26 @@ namespace spandan
                 apvts, getParamId(ParameterID::Octave), octaveSlider);
 
             sliderAttachments[2] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-                apvts, getParamId(ParameterID::Semitone), semitoneSlider);
-
-            sliderAttachments[3] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
                 apvts, getParamId(ParameterID::FineTune), fineTuneSlider);
 
-            sliderAttachments[4] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-                apvts, getParamId(ParameterID::UnisonVoices), unisonVoicesSlider);
-
-            sliderAttachments[5] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
+            sliderAttachments[3] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
                 apvts, getParamId(ParameterID::UnisonDetune), detuneSlider);
 
-            sliderAttachments[6] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
+            sliderAttachments[4] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
+                apvts, getParamId(ParameterID::PulseWidth), pulseWidthSlider);
+
+            sliderAttachments[5] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
                 apvts, getParamId(ParameterID::UnisonBlend), unisonBlendSlider);
 
-            sliderAttachments[7] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-                apvts, getParamId(ParameterID::PulseWidth), pulseWidthSlider);
+            updateWaveformContext();
         }
-
-        else if (currentType == ModuleType::Filter)
-            moduleName = "SVF FILTER";
-
-        else if (currentType == ModuleType::ADSR)
-            moduleName = "ADSR ENVELOPE";
-
-        slotTitleLabel.setText("SLOT " + juce::String(slotIndex + 1) + "  |  " + moduleName,
-                               juce::dontSendNotification);
-        moduleSelectButton.setButtonText(currentType == ModuleType::Empty ? "+ ADD" : "SWAP / DEL");
-
-        if (currentType == ModuleType::Empty)
-        {
-            emptyAddButton.setVisible(true);
-            resized();
-            repaint();
-            return;
-        }
-
-        // If Active always shows utilities
-        collapseButton.setVisible(true);
-        bypassButton.setVisible(true);
-        removeButton.setVisible(true);
-
-        // If Collapsed Everything hidden
-        if (collapsed)
-        {
-            resized();
-            repaint();
-            return;
-        }
-
-        // If expanded shows all individual controls
-        mixSlider.setVisible(true);
-        mixLabel.setVisible(true);
-        mixAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-            apvts, getParamId(ParameterID::Mix), mixSlider);
-
-        if (currentType == ModuleType::Oscillator)
-        {
-            waveformComboBox.setVisible(true);
-            octaveSlider.setVisible(true);
-            octaveLabel.setVisible(true);
-            detuneSlider.setVisible(true);
-            detuneLabel.setVisible(true);
-            pulseWidthSlider.setVisible(true);
-            pulseWidthLabel.setVisible(true);
-
-            comboAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
-                apvts, getParamId(ParameterID::Waveform), waveformComboBox);
-
-            sliderAttachments[0] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-                apvts, getParamId(ParameterID::Pitch), octaveSlider);
-
-            sliderAttachments[1] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-                apvts, getParamId(ParameterID::FineTune), detuneSlider);
-
-            sliderAttachments[2] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-                apvts, getParamId(ParameterID::PulseWidth), pulseWidthSlider);
-        }
-
         else if (currentType == ModuleType::Filter)
         {
+            mixSlider.setVisible(true);
+            mixLabel.setVisible(true);
+            mixAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
+                apvts, getParamId(ParameterID::Mix), mixSlider);
+
             filterTypeComboBox.setVisible(true);
             cutoffSlider.setVisible(true);
             cutoffLabel.setVisible(true);
@@ -368,9 +465,13 @@ namespace spandan
             sliderAttachments[1] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
                 apvts, getParamId(ParameterID::Resonance), resonanceSlider);
         }
-
         else if (currentType == ModuleType::ADSR)
         {
+            mixSlider.setVisible(true);
+            mixLabel.setVisible(true);
+            mixAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
+                apvts, getParamId(ParameterID::Mix), mixSlider);
+
             attackSlider.setVisible(true);
             attackLabel.setVisible(true);
             decaySlider.setVisible(true);
@@ -404,18 +505,28 @@ namespace spandan
         g.setColour(juce::Colour(0xeeffffff));
         g.fillRoundedRectangle(bounds, 6.0f);
 
-        if (currentType == ModuleType::Oscillator && !collapsed && !visualizerBounds.isEmpty())
-            paintOscillatorVisualizer(g, visualizerBounds);
+        if (currentType == ModuleType::Empty || !collapsed)
+        {
+            juce::Path headerBar;
+            headerBar.addRoundedRectangle(bounds.getX(), bounds.getY(), bounds.getWidth(),
+                                          static_cast<float>(HEADER_HEIGHT), 6.0f, 6.0f, true, true, false, false);
+            g.setColour(juce::Colour(0x182e8b57));
+            g.fillPath(headerBar);
 
+            g.setColour(juce::Colour(0xffb8860b));
+            g.drawHorizontalLine(HEADER_HEIGHT, bounds.getX(), bounds.getRight());
+        }
         else
         {
-            // Collapsed 44 px bar subtle tint no horizontal cut line
             g.setColour(juce::Colour(0x182e8b57));
             g.fillRoundedRectangle(bounds, 6.0f);
         }
 
         g.setColour(juce::Colour(0xff2e8b57));
         g.drawRoundedRectangle(bounds, 6.0f, 1.5f);
+
+        if (currentType == ModuleType::Oscillator && !collapsed && !visualizerBounds.isEmpty())
+            paintOscillatorVisualizer(g, visualizerBounds);
     }
 
     void ModuleSlotCard::paintOverChildren(juce::Graphics &g)
@@ -423,10 +534,7 @@ namespace spandan
         if (currentType != ModuleType::Empty && bypassButton.getToggleState())
         {
             auto dimBounds = getLocalBounds().toFloat().reduced(2.0f);
-            if (!collapsed)
-                dimBounds.removeFromRight(static_cast<float>(RIGHT_RAIL_WIDTH));
-            else
-                dimBounds.removeFromRight(94.0f);
+            dimBounds.removeFromRight(collapsed ? 96.0f : static_cast<float>(RIGHT_RAIL_WIDTH));
 
             g.setColour(juce::Colour(0x99f0fdf4));
             g.fillRoundedRectangle(dimBounds, 6.0f);
@@ -443,35 +551,29 @@ namespace spandan
         g.setColour(juce::Colour(0xff2e8b57));
         g.drawRoundedRectangle(area, 4.0f, 1.0f);
 
+        // horizontal zero-crossing center axis line
         const float centerY = area.getCentreY();
-        g.setColour(juce::Colour(0x261e5631));
-        g.drawHorizontalLine(juce::roundToInt(centerY), area.getX() + 1.0f, area.getRight() - 1.0f);
+        g.setColour(juce::Colour(0x381e5631));
+        g.drawHorizontalLine(juce::roundToInt(centerY), area.getX() + 2.0f, area.getRight() - 2.0f);
 
-        // Read live Oscillator parameters from APVTS
         const int waveIdx = std::clamp(
-            static_cast<int>(apvts.getRawParameterValue(getParamId(ParameterID::Waveform))->load()), 0, 4);
-
+            juce::roundToInt(apvts.getRawParameterValue(getParamId(ParameterID::Waveform))->load()), 0, 4);
         const float pw = std::clamp(
-            apvts.getRawParameterValue(getParamId(ParameterID::PulseWidth))->load(), 0.01f, 0.99f);
-
+            apvts.getRawParameterValue(getParamId(ParameterID::PulseWidth))->load(), 0.05f, 0.95f);
         const float level = std::clamp(
             apvts.getRawParameterValue(getParamId(ParameterID::Level))->load(), 0.0f, 1.0f);
-
-        const float mix = std::clamp(
-            apvts.getRawParameterValue(getParamId(ParameterID::Mix))->load(), 0.0f, 1.0f);
-
-        const int unisonVoices = std::clamp(
-            static_cast<int>(std::round(apvts.getRawParameterValue(getParamId(ParameterID::UnisonVoices))->load())), 1, 8);
-
         const float detune = std::clamp(
             apvts.getRawParameterValue(getParamId(ParameterID::UnisonDetune))->load(), 0.0f, 1.0f);
-
         const float blend = std::clamp(
             apvts.getRawParameterValue(getParamId(ParameterID::UnisonBlend))->load(), 0.0f, 1.0f);
+        const int rawUnisonVoices = juce::roundToInt(
+            apvts.getRawParameterValue(getParamId(ParameterID::UnisonVoices))->load());
+        const int unisonVoices = (rawUnisonVoices > 1) ? std::clamp(rawUnisonVoices, 2, 8)
+                                                       : (detune > 0.005f ? 5 : 1);
 
-        const float amplitudeScale = (area.getHeight() * 0.42f) * level * mix;
-        const float drawX = area.getX() + 4.0f;
-        const float drawW = juce::jmax(10.0f, area.getWidth() - 8.0f);
+        const float amplitudeScale = (area.getHeight() * 0.36f) * level;
+        const float drawX = area.getX() + 6.0f;
+        const float drawW = juce::jmax(10.0f, area.getWidth() - 12.0f);
         const int numPoints = std::clamp(static_cast<int>(drawW), 64, 256);
 
         auto evalSample = [waveIdx, pw](float phase, int pointIdx) -> float
@@ -486,15 +588,15 @@ namespace spandan
 
             switch (waveIdx)
             {
-            case 0: // Sine
-                return std::sin(warped * (2.0f * 3.14159265358979323846f));
-            case 1: // Saw
+            case 0:
+                return std::sin(p * (2.0f * 3.14159265358979323846f));
+            case 1:
                 return (2.0f * warped) - 1.0f;
-            case 2: // Square
+            case 2:
                 return (p < pw) ? 1.0f : -1.0f;
-            case 3: // Triangle
+            case 3:
                 return (2.0f * std::abs((2.0f * warped) - 1.0f)) - 1.0f;
-            case 4: // Noise
+            case 4:
             {
                 uint32_t h = static_cast<uint32_t>(pointIdx + 1) * 1664525u + 1013904223u;
                 h ^= (h >> 16);
@@ -506,9 +608,9 @@ namespace spandan
         };
 
         juce::Graphics::ScopedSaveState state(g);
+        g.reduceClipRegion(bounds.reduced(1));
 
-        g.reduceClipRegion(bounds.reduced(1)); // Draw Unison ghost traces in translucent Dark Gold when Unison > 1
-
+        // translucent Dark Gold unison ghost traces when Detune % > 0%
         if (unisonVoices > 1 && waveIdx != 4 && blend > 0.01f)
         {
             const float ghostAlpha = 0.15f + (0.40f * blend);
@@ -520,7 +622,6 @@ namespace spandan
                 const float phaseOffset = normPos * detune * 0.18f;
 
                 juce::Path ghostPath;
-
                 for (int i = 0; i < numPoints; ++i)
                 {
                     const float normX = static_cast<float>(i) / static_cast<float>(numPoints - 1);
@@ -536,9 +637,7 @@ namespace spandan
             }
         }
 
-        // primary center trace
         juce::Path primaryPath;
-
         for (int i = 0; i < numPoints; ++i)
         {
             const float normX = static_cast<float>(i) / static_cast<float>(numPoints - 1);
@@ -553,47 +652,51 @@ namespace spandan
 
         g.setColour(juce::Colour(0xff2e8b57));
         g.strokePath(primaryPath, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+        // Wavetable label at bottom-center
+        g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
+        g.setColour(juce::Colour(0xaa1e5631));
+        g.drawText("Wavetable", bounds.reduced(4, 3).removeFromBottom(16), juce::Justification::centred, false);
     }
 
     void ModuleSlotCard::resized()
     {
         auto area = getLocalBounds();
+        visualizerBounds = {};
 
         if (currentType == ModuleType::Empty)
         {
-            auto header = area.removeFromTop(HEADER_HEIGHT).reduced(6, 4);
-            moduleSelectButton.setBounds(header.removeFromRight(96));
+            auto header = area.removeFromTop(HEADER_HEIGHT).reduced(8, 4);
             slotTitleLabel.setBounds(header);
-            auto body = area.reduced(10, 6);
-            emptyAddButton.setBounds(body.withSizeKeepingCentre(140, 24));
+            emptyAddButton.setBounds(area.reduced(10, 4).withSizeKeepingCentre(140, 24));
             return;
         }
 
         if (collapsed)
         {
-            auto strip = area.reduced(6, 10);
+            auto strip = area.reduced(8, 8);
             removeButton.setBounds(strip.removeFromRight(26));
             strip.removeFromRight(4);
-            bypassButton.setBounds(strip.removeFromRight(30));
+            bypassButton.setBounds(strip.removeFromRight(32));
             strip.removeFromRight(4);
             collapseButton.setBounds(strip.removeFromRight(26));
-            strip.removeFromRight(6);
-            moduleSelectButton.setBounds(strip.removeFromRight(88));
+            strip.removeFromRight(8);
             slotTitleLabel.setBounds(strip);
             return;
         }
 
-        auto rightRail = area.removeFromRight(RIGHT_RAIL_WIDTH).reduced(6, 6);
+        // Dedicated Right-Rail (~36px wide)
+        auto rightRail = area.removeFromRight(RIGHT_RAIL_WIDTH).reduced(4, 6);
         collapseButton.setBounds(rightRail.removeFromTop(24));
         rightRail.removeFromTop(6);
         bypassButton.setBounds(rightRail.removeFromTop(24));
         removeButton.setBounds(rightRail.removeFromBottom(24));
 
-        auto header = area.removeFromTop(HEADER_HEIGHT).reduced(6, 4);
-        moduleSelectButton.setBounds(header.removeFromRight(96));
+        // Header
+        auto header = area.removeFromTop(HEADER_HEIGHT).reduced(8, 4);
         slotTitleLabel.setBounds(header);
 
-        auto body = area.reduced(10, 6);
+        auto body = area.reduced(8, 6);
 
         auto layoutKnob = [](juce::Rectangle<int> cell, juce::Slider &slider, juce::Label &label)
         {
@@ -601,59 +704,50 @@ namespace spandan
             slider.setBounds(cell);
         };
 
-        layoutKnob(body.removeFromRight(68), mixSlider, mixLabel);
-
-        // Column Oscillator Grid
         if (currentType == ModuleType::Oscillator)
         {
             const int totalW = body.getWidth();
-            auto col1 = body.removeFromLeft(juce::roundToInt(totalW * 0.26f)).reduced(4, 2);
-            auto col2 = body.removeFromLeft(juce::roundToInt(totalW * 0.30f)).reduced(4, 2);
-            visualizerBounds = body.reduced(6, 4);
+            auto col1 = body.removeFromLeft(juce::roundToInt(totalW * 0.24f)).reduced(4, 0);
+            auto col2 = body.removeFromLeft(juce::roundToInt(totalW * 0.30f)).reduced(6, 0);
+            visualizerBounds = body.reduced(4, 2); // Col 3 (~46% of remaining body)
 
-            // column 1- Signal dropdown + Volume &amp; Mix knobs
+            // Signal ComboBox + Vertical stack of Volume & Blend
             waveformComboBox.setBounds(col1.removeFromTop(26));
-            col1.removeFromTop(8);
-            auto col1Knobs = col1;
-            layoutKnob(col1Knobs.removeFromLeft(col1Knobs.getWidth() / 2), volumeSlider, volumeLabel);
-            layoutKnob(col1Knobs, mixSlider, mixLabel);
+            col1.removeFromTop(6);
+            const int knobH = col1.getHeight() / 2;
+            layoutKnob(col1.removeFromTop(knobH), volumeSlider, volumeLabel);
+            layoutKnob(col1, unisonBlendSlider, unisonBlendLabel);
 
-            // column 2- Top row = Octave, Semitone, Fine & Bottom rows = Unison, Detune, Blend, PW
-            auto pitchRow = col2.removeFromTop(42);
-            const int pitchW = pitchRow.getWidth() / 3;
-            auto layoutBox = [](juce::Rectangle<int> cell, juce::Slider &s, juce::Label &l)
+            // Clean 4-row vertical stack (Octave, Cents, Detune %, Pulse Width)
+            const int rowH = col2.getHeight() / 4;
+            auto layoutRow = [](juce::Rectangle<int> row, juce::Label &label, juce::Slider &slider)
             {
-                l.setBounds(cell.removeFromTop(14));
-                s.setBounds(cell.reduced(2, 1));
+                auto r = row.reduced(0, 4);
+                label.setBounds(r.removeFromTop(14));
+                slider.setBounds(r);
             };
-            layoutBox(pitchRow.removeFromLeft(pitchW), octaveSlider, octaveLabel);
-            layoutBox(pitchRow.removeFromLeft(pitchW), semitoneSlider, semitoneLabel);
-            layoutBox(pitchRow, fineTuneSlider, fineTuneLabel);
 
-            col2.removeFromTop(6);
-            auto unisonRow = col2;
-            const int uniW = unisonRow.getWidth() / 4;
-            layoutBox(unisonRow.removeFromLeft(uniW), unisonVoicesSlider, unisonVoicesLabel);
-            layoutKnob(unisonRow.removeFromLeft(uniW), detuneSlider, detuneLabel);
-            layoutKnob(unisonRow.removeFromLeft(uniW), unisonBlendSlider, unisonBlendLabel);
-            layoutKnob(unisonRow, pulseWidthSlider, pulseWidthLabel);
+            layoutRow(col2.removeFromTop(rowH), octaveLabel, octaveSlider);
+            layoutRow(col2.removeFromTop(rowH), fineTuneLabel, fineTuneSlider);
+            layoutRow(col2.removeFromTop(rowH), detuneLabel, detuneSlider);
+            layoutRow(col2, pulseWidthLabel, pulseWidthSlider);
         }
-
         else if (currentType == ModuleType::Filter)
         {
+            layoutKnob(body.removeFromRight(68), mixSlider, mixLabel);
+
             auto left = body.removeFromLeft(130);
             filterTypeComboBox.setBounds(left.withSizeKeepingCentre(122, 26));
 
             const int knobWidth = body.getWidth() / 2;
-
             layoutKnob(body.removeFromLeft(knobWidth), cutoffSlider, cutoffLabel);
             layoutKnob(body, resonanceSlider, resonanceLabel);
         }
-
         else if (currentType == ModuleType::ADSR)
         {
-            const int knobWidth = body.getWidth() / 4;
+            layoutKnob(body.removeFromRight(68), mixSlider, mixLabel);
 
+            const int knobWidth = body.getWidth() / 4;
             layoutKnob(body.removeFromLeft(knobWidth), attackSlider, attackLabel);
             layoutKnob(body.removeFromLeft(knobWidth), decaySlider, decayLabel);
             layoutKnob(body.removeFromLeft(knobWidth), sustainSlider, sustainLabel);
@@ -697,4 +791,5 @@ namespace spandan
 
         rackContainer.setSize(cardWidth + 12, yOffset);
     }
-}
+
+} // namespace spandan

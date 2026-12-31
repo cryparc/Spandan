@@ -1,5 +1,6 @@
 #include "ModularVoice.h"
 #include <algorithm>
+#include <cmath>
 
 namespace spandan
 {
@@ -156,9 +157,9 @@ namespace spandan
                     break;
                 }
             }
-
             else
-            { // Keep fallback slot 0 ticking so Note-Off still terminates the voice
+            {
+                // Keep fallback slot 0 ticking so Note-Off still terminates the voice
                 primaryEnvLevel = voiceEnvelopes[0].processSample(0.0f, nullptr);
 
                 if (primaryEnvLevel <= 0.0001f && !voiceEnvelopes[0].isActive())
@@ -186,9 +187,7 @@ namespace spandan
                     continue;
 
                 if (route.targetSlot >= MAX_MODULE_SLOTS || route.source >= ModSourceID::Count || route.targetParam >= ParameterID::Count)
-                {
                     continue;
-                }
 
                 const float srcVal = modSourceValues[static_cast<size_t>(route.source)];
                 slotModOffsets[route.targetSlot][static_cast<size_t>(route.targetParam)] += srcVal * route.depth;
@@ -208,6 +207,12 @@ namespace spandan
                 {
                     const float basePitchSemi = cfg.baseParams[static_cast<size_t>(ParameterID::Pitch)] + pitchWheelSemitones;
                     const float baseFineCents = cfg.baseParams[static_cast<size_t>(ParameterID::FineTune)];
+                    const int octaveOffset = static_cast<int>(std::round(cfg.baseParams[static_cast<size_t>(ParameterID::Octave)]));
+                    const int semitoneOffset = static_cast<int>(std::round(cfg.baseParams[static_cast<size_t>(ParameterID::Semitone)]));
+                    const int unisonVoices = static_cast<int>(std::round(cfg.baseParams[static_cast<size_t>(ParameterID::UnisonVoices)]));
+                    const float unisonDetune = cfg.baseParams[static_cast<size_t>(ParameterID::UnisonDetune)];
+                    const float unisonBlend = cfg.baseParams[static_cast<size_t>(ParameterID::UnisonBlend)];
+                    const int effectiveUnisonVoices = (unisonVoices > 1) ? unisonVoices : (unisonDetune > 0.005f ? 5 : 1);
                     const int waveformIndex = std::clamp(static_cast<int>(cfg.baseParams[static_cast<size_t>(ParameterID::Waveform)]), 0, 4);
                     const float pulseWidth = cfg.baseParams[static_cast<size_t>(ParameterID::PulseWidth)];
                     const float level = std::clamp(cfg.baseParams[static_cast<size_t>(ParameterID::Level)] + modOffsets[static_cast<size_t>(ParameterID::Level)], 0.0f, 1.0f);
@@ -219,22 +224,28 @@ namespace spandan
                     osc.setWaveform(static_cast<Oscillator::WaveformType>(waveformIndex));
                     osc.setPulseWidth(pulseWidth > 0.0f ? pulseWidth : 0.5f);
                     osc.setBaseFrequency(fundamentalHz);
+                    osc.setOctave(octaveOffset);
+                    osc.setSemitone(semitoneOffset);
+                    osc.setUnisonVoices(effectiveUnisonVoices);
+                    osc.setUnisonDetune(unisonDetune);
+                    osc.setUnisonBlend(unisonBlend);
 
                     voiceSample += osc.processSample(0.0f, modOffsets.data()) * level;
                 }
-
                 else if (cfg.type == ModuleType::Filter)
                 {
                     const int modeIdx = std::clamp(static_cast<int>(cfg.baseParams[static_cast<size_t>(ParameterID::FilterType)]), 0, 3);
                     const float cutoff = cfg.baseParams[static_cast<size_t>(ParameterID::Cutoff)];
                     const float resonance = cfg.baseParams[static_cast<size_t>(ParameterID::Resonance)];
+                    const float mix = std::clamp(cfg.baseParams[static_cast<size_t>(ParameterID::Mix)] + modOffsets[static_cast<size_t>(ParameterID::Mix)], 0.0f, 1.0f);
 
                     auto &svf = voiceFilters[slot];
                     svf.setMode(static_cast<StateVariableFilter::FilterMode>(modeIdx));
                     svf.setCutoff(cutoff > 0.0f ? cutoff : 1000.0f);
                     svf.setResonance(resonance > 0.0f ? resonance : 0.707f);
 
-                    voiceSample = svf.processSample(voiceSample, modOffsets.data());
+                    const float wetSample = svf.processSample(voiceSample, modOffsets.data());
+                    voiceSample = (voiceSample * (1.0f - mix)) + (wetSample * mix);
                 }
             }
 
