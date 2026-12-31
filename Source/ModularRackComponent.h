@@ -60,7 +60,16 @@ namespace spandan
         juce::Slider octaveSlider;
         juce::Slider detuneSlider;
         juce::Slider pulseWidthSlider;
-        juce::Label octaveLabel, detuneLabel, pulseWidthLabel;
+        juce::Slider volumeSlider;
+        juce::Slider unisonBlendSlider;
+        juce::Slider semitoneSlider;
+        juce::Slider fineTuneSlider;
+        juce::Slider unisonVoicesSlider;
+
+        juce::Label volumeLabel, octaveLabel, semitoneLabel, fineTuneLabel;
+        juce::Label unisonVoicesLabel, detuneLabel, unisonBlendLabel, pulseWidthLabel;
+
+        juce::Rectangle<int> visualizerBounds;
 
         // Filter controls
         juce::ComboBox filterTypeComboBox;
@@ -77,7 +86,7 @@ namespace spandan
 
         // APVTS attachments
         std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> comboAttachment;
-        std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 4> sliderAttachments;
+        std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 8> sliderAttachments;
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ModuleSlotCard)
     };
