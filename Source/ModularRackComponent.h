@@ -88,6 +88,8 @@ namespace spandan
         std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> comboAttachment;
         std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 8> sliderAttachments;
 
+        void paintOscillatorVisualizer(juce::Graphics &g, juce::Rectangle<int> bounds) const;
+
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ModuleSlotCard)
     };
 

@@ -150,6 +150,20 @@ namespace spandan
         configureRotarySlider(sustainSlider, sustainLabel, "SUSTAIN");
         configureRotarySlider(releaseSlider, releaseLabel, "RELEASE");
 
+        auto repaintVisualizer = [this]()
+        {
+            if (currentType == ModuleType::Oscillator && !collapsed && !visualizerBounds.isEmpty())
+                repaint(visualizerBounds);
+        };
+
+        waveformComboBox.onChange = repaintVisualizer;
+        volumeSlider.onValueChange = repaintVisualizer;
+        mixSlider.onValueChange = repaintVisualizer;
+        pulseWidthSlider.onValueChange = repaintVisualizer;
+        unisonVoicesSlider.onValueChange = repaintVisualizer;
+        detuneSlider.onValueChange = repaintVisualizer;
+        unisonBlendSlider.onValueChange = repaintVisualizer;
+
         apvts.addParameterListener(typeParamId, this);
         rebuildModuleControls();
     }
@@ -391,12 +405,7 @@ namespace spandan
         g.fillRoundedRectangle(bounds, 6.0f);
 
         if (currentType == ModuleType::Oscillator && !collapsed && !visualizerBounds.isEmpty())
-        {
-            g.setColour(juce::Colour(0x142e8b57));
-            g.fillRoundedRectangle(visualizerBounds.toFloat(), 4.0f);
-            g.setColour(juce::Colour(0x552e8b57));
-            g.drawRoundedRectangle(visualizerBounds.toFloat(), 4.0f, 1.0f);
-        }
+            paintOscillatorVisualizer(g, visualizerBounds);
 
         else
         {
@@ -422,6 +431,128 @@ namespace spandan
             g.setColour(juce::Colour(0x99f0fdf4));
             g.fillRoundedRectangle(dimBounds, 6.0f);
         }
+    }
+
+    void ModuleSlotCard::paintOscillatorVisualizer(juce::Graphics &g, juce::Rectangle<int> bounds) const
+    {
+        const auto area = bounds.toFloat();
+
+        g.setColour(juce::Colour(0xffe8f5ec));
+        g.fillRoundedRectangle(area, 4.0f);
+
+        g.setColour(juce::Colour(0xff2e8b57));
+        g.drawRoundedRectangle(area, 4.0f, 1.0f);
+
+        const float centerY = area.getCentreY();
+        g.setColour(juce::Colour(0x261e5631));
+        g.drawHorizontalLine(juce::roundToInt(centerY), area.getX() + 1.0f, area.getRight() - 1.0f);
+
+        // Read live Oscillator parameters from APVTS
+        const int waveIdx = std::clamp(
+            static_cast<int>(apvts.getRawParameterValue(getParamId(ParameterID::Waveform))->load()), 0, 4);
+
+        const float pw = std::clamp(
+            apvts.getRawParameterValue(getParamId(ParameterID::PulseWidth))->load(), 0.01f, 0.99f);
+
+        const float level = std::clamp(
+            apvts.getRawParameterValue(getParamId(ParameterID::Level))->load(), 0.0f, 1.0f);
+
+        const float mix = std::clamp(
+            apvts.getRawParameterValue(getParamId(ParameterID::Mix))->load(), 0.0f, 1.0f);
+
+        const int unisonVoices = std::clamp(
+            static_cast<int>(std::round(apvts.getRawParameterValue(getParamId(ParameterID::UnisonVoices))->load())), 1, 8);
+
+        const float detune = std::clamp(
+            apvts.getRawParameterValue(getParamId(ParameterID::UnisonDetune))->load(), 0.0f, 1.0f);
+
+        const float blend = std::clamp(
+            apvts.getRawParameterValue(getParamId(ParameterID::UnisonBlend))->load(), 0.0f, 1.0f);
+
+        const float amplitudeScale = (area.getHeight() * 0.42f) * level * mix;
+        const float drawX = area.getX() + 4.0f;
+        const float drawW = juce::jmax(10.0f, area.getWidth() - 8.0f);
+        const int numPoints = std::clamp(static_cast<int>(drawW), 64, 256);
+
+        auto evalSample = [waveIdx, pw](float phase, int pointIdx) -> float
+        {
+            float p = phase - std::floor(phase);
+            if (p < 0.0f)
+                p += 1.0f;
+
+            const float warped = (p < pw)
+                                     ? 0.5f * (p / pw)
+                                     : 0.5f + 0.5f * ((p - pw) / (1.0f - pw));
+
+            switch (waveIdx)
+            {
+            case 0: // Sine
+                return std::sin(warped * (2.0f * 3.14159265358979323846f));
+            case 1: // Saw
+                return (2.0f * warped) - 1.0f;
+            case 2: // Square
+                return (p < pw) ? 1.0f : -1.0f;
+            case 3: // Triangle
+                return (2.0f * std::abs((2.0f * warped) - 1.0f)) - 1.0f;
+            case 4: // Noise
+            {
+                uint32_t h = static_cast<uint32_t>(pointIdx + 1) * 1664525u + 1013904223u;
+                h ^= (h >> 16);
+                return (static_cast<float>(h & 0xFFFFu) / 32767.5f) - 1.0f;
+            }
+            default:
+                return 0.0f;
+            }
+        };
+
+        juce::Graphics::ScopedSaveState state(g);
+
+        g.reduceClipRegion(bounds.reduced(1)); // Draw Unison ghost traces in translucent Dark Gold when Unison > 1
+
+        if (unisonVoices > 1 && waveIdx != 4 && blend > 0.01f)
+        {
+            const float ghostAlpha = 0.15f + (0.40f * blend);
+            g.setColour(juce::Colour(0xffb8860b).withAlpha(ghostAlpha));
+
+            for (int v = 0; v < unisonVoices; ++v)
+            {
+                const float normPos = (2.0f * static_cast<float>(v) / static_cast<float>(unisonVoices - 1)) - 1.0f;
+                const float phaseOffset = normPos * detune * 0.18f;
+
+                juce::Path ghostPath;
+
+                for (int i = 0; i < numPoints; ++i)
+                {
+                    const float normX = static_cast<float>(i) / static_cast<float>(numPoints - 1);
+                    const float x = drawX + (normX * drawW);
+                    const float y = centerY - (evalSample(normX + phaseOffset, i) * amplitudeScale);
+
+                    if (i == 0)
+                        ghostPath.startNewSubPath(x, y);
+                    else
+                        ghostPath.lineTo(x, y);
+                }
+                g.strokePath(ghostPath, juce::PathStrokeType(1.0f));
+            }
+        }
+
+        // primary center trace
+        juce::Path primaryPath;
+
+        for (int i = 0; i < numPoints; ++i)
+        {
+            const float normX = static_cast<float>(i) / static_cast<float>(numPoints - 1);
+            const float x = drawX + (normX * drawW);
+            const float y = centerY - (evalSample(normX, i) * amplitudeScale);
+
+            if (i == 0)
+                primaryPath.startNewSubPath(x, y);
+            else
+                primaryPath.lineTo(x, y);
+        }
+
+        g.setColour(juce::Colour(0xff2e8b57));
+        g.strokePath(primaryPath, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
     void ModuleSlotCard::resized()
